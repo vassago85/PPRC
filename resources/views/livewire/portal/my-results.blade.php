@@ -5,9 +5,11 @@
     </div>
 
     @if ($this->results->isEmpty())
-        <div class="rounded-2xl border border-white/10 bg-white/[0.03] p-10 text-center">
-            <p class="text-sm text-slate-400">No results yet. Once you shoot, your scores will appear here.</p>
-        </div>
+        <x-ui.empty
+            icon="heroicon-o-trophy"
+            title="No results yet."
+            description="Once you shoot, your scores will appear here."
+        />
     @else
         <div class="rounded-2xl border border-white/10 bg-white/[0.03] overflow-hidden">
             <div class="hidden sm:block overflow-x-auto">

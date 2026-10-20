@@ -43,7 +43,7 @@ if [ "$ROLE" = "app" ]; then
 
     if [ "${APP_RUN_MIGRATIONS_ON_BOOT:-true}" = "true" ]; then
         echo "[entrypoint] Running migrations..."
-        php artisan migrate --force --no-interaction || true
+        php artisan migrate --force --no-interaction
     fi
 
     echo "[entrypoint] Warming caches..."

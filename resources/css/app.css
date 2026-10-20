@@ -50,6 +50,43 @@
         @apply cursor-wait opacity-70;
     }
 
+    /*
+     * Member-portal colours for <x-ui.empty>. The admin panel styles the same
+     * component in the Filament theme; these match the dark portal cards.
+     */
+    .ui-empty {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 0.375rem;
+        padding: 2.5rem 1.5rem;
+        text-align: center;
+        border-radius: 1rem;
+        border: 1px solid rgb(255 255 255 / 0.1);
+        background: rgb(255 255 255 / 0.03);
+    }
+
+    .ui-empty__icon {
+        width: 1.5rem;
+        height: 1.5rem;
+        color: rgb(100 116 139);
+    }
+
+    .ui-empty__title {
+        margin: 0;
+        font-size: 0.875rem;
+        font-weight: 500;
+        color: rgb(148 163 184);
+    }
+
+    .ui-empty__desc {
+        max-width: 24rem;
+        margin: 0;
+        font-size: 0.875rem;
+        color: rgb(148 163 184);
+    }
+
     /**
      * PPRC PRS Academy — subtle motion (hover + light entrance). Scoped so the
      * rest of the site stays unchanged. Respects prefers-reduced-motion.

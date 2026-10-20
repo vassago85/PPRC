@@ -108,7 +108,9 @@
                         @endif
 
                         <div class="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center">
-                            <input type="file" wire:model="proofUploads.{{ $reg->id }}"
+                            <input id="proof-{{ $reg->id }}" type="file" wire:model="proofUploads.{{ $reg->id }}"
+                                aria-label="Proof of payment for {{ $reg->event->title }}"
+                                @error('proofUploads.'.$reg->id) aria-invalid="true" aria-describedby="proof-error-{{ $reg->id }}" @enderror
                                 class="text-sm text-slate-400 file:mr-3 file:rounded-lg file:border-0 file:bg-white/10 file:px-3 file:py-2 file:text-sm file:font-medium file:text-white hover:file:bg-white/15" />
                             <button type="button" wire:click="uploadProof({{ $reg->id }})" wire:loading.attr="disabled" wire:target="uploadProof({{ $reg->id }}),proofUploads.{{ $reg->id }}"
                                 class="inline-flex items-center justify-center gap-2 rounded-lg bg-amber-500 px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-amber-400 disabled:opacity-50">
@@ -116,7 +118,9 @@
                                 <span wire:loading wire:target="uploadProof({{ $reg->id }}),proofUploads.{{ $reg->id }}" class="h-4 w-4 animate-spin rounded-full border-2 border-slate-950/30 border-t-slate-950"></span>
                             </button>
                         </div>
-                        @error('proofUploads.'.$reg->id) <p class="mt-2 text-xs text-red-400">{{ $message }}</p> @enderror
+                        @error('proofUploads.'.$reg->id)
+                            <p id="proof-error-{{ $reg->id }}" class="mt-2 text-xs text-red-400" role="alert">{{ $message }}</p>
+                        @enderror
                     </div>
                 </div>
             @endforeach
@@ -128,9 +132,10 @@
             <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400">{{ $label }}</h2>
 
             @if ($items->isEmpty())
-                <div class="rounded-2xl border border-white/10 bg-white/[0.03] p-8 text-center">
-                    <p class="text-sm text-slate-500">No {{ strtolower($label) }} registrations.</p>
-                </div>
+                <x-ui.empty
+                    icon="heroicon-o-calendar-days"
+                    title="No {{ strtolower($label) }} registrations."
+                />
             @else
                 <div class="rounded-2xl border border-white/10 bg-white/[0.03] overflow-hidden">
                     <div class="hidden sm:block overflow-x-auto">
