@@ -53,7 +53,7 @@ COPY --from=vendor /app/vendor ./vendor
 RUN npm run build
 
 # ---------- Stage 3: runtime (nginx + php-fpm + supervisor) ----------
-FROM php:8.3-fpm-bookworm AS runtime
+FROM php:8.3.36-fpm-bookworm AS runtime
 
 ENV DEBIAN_FRONTEND=noninteractive \
     COMPOSER_ALLOW_SUPERUSER=1 \
