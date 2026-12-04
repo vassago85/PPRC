@@ -135,6 +135,74 @@ it('lets a lifetime membership win over a dated one held at the same time', func
     expect($member->fresh()->expiry_date)->toBeNull();
 });
 
+it('keeps a life member active and clears the expiry the reminder would use', function () {
+    $member = Member::factory()->active(now()->addDays(10)->toDateString())->create();
+    $membership = Membership::factory()->create(['member_id' => $member->id]);
+
+    Membership::query()->whereKey($membership->id)->update([
+        'status' => MembershipStatus::Active->value,
+        'membership_type_slug_snapshot' => 'life-member',
+        'membership_type_name_snapshot' => 'Life Member',
+        'period_end' => now()->addDays(10)->toDateString(),
+    ]);
+
+    Member::query()->whereKey($member->id)->update([
+        'lifecycle' => MemberLifecycle::Active->value,
+        'expiry_date' => now()->addDays(10)->toDateString(),
+    ]);
+
+    $this->artisan('members:check-expiry')->assertSuccessful();
+
+    expect($membership->fresh()->status)->toBe(MembershipStatus::Active)
+        ->and($member->fresh()->lifecycle)->toBe(MemberLifecycle::Active)
+        ->and($member->fresh()->expiry_date)->toBeNull();
+});
+
+it('restores a life membership the expiry pass had already closed', function () {
+    $member = Member::factory()->expired(now()->subDays(20)->toDateString())->create();
+    $membership = Membership::factory()->create(['member_id' => $member->id]);
+
+    Membership::query()->whereKey($membership->id)->update([
+        'status' => MembershipStatus::Expired->value,
+        'membership_type_slug_snapshot' => 'life-member',
+        'membership_type_name_snapshot' => 'Life Member',
+        'period_end' => now()->subDays(20)->toDateString(),
+    ]);
+
+    Member::query()->whereKey($member->id)->update([
+        'lifecycle' => MemberLifecycle::Expired->value,
+        'expiry_date' => now()->subDays(20)->toDateString(),
+    ]);
+
+    $this->artisan('members:check-expiry')->assertSuccessful();
+
+    expect($membership->fresh()->status)->toBe(MembershipStatus::Active)
+        ->and($member->fresh()->lifecycle)->toBe(MemberLifecycle::Active)
+        ->and($member->fresh()->expiry_date)->toBeNull();
+});
+
+it('does not restore a lifetime membership on a dry run', function () {
+    $member = Member::factory()->expired(now()->subDays(20)->toDateString())->create();
+    $membership = Membership::factory()->create(['member_id' => $member->id]);
+
+    Membership::query()->whereKey($membership->id)->update([
+        'status' => MembershipStatus::Expired->value,
+        'membership_type_slug_snapshot' => 'life-member',
+        'membership_type_name_snapshot' => 'Life Member',
+        'period_end' => now()->subDays(20)->toDateString(),
+    ]);
+
+    Member::query()->whereKey($member->id)->update([
+        'lifecycle' => MemberLifecycle::Expired->value,
+        'expiry_date' => now()->subDays(20)->toDateString(),
+    ]);
+
+    $this->artisan('members:check-expiry', ['--dry-run' => true])->assertSuccessful();
+
+    expect($membership->fresh()->status)->toBe(MembershipStatus::Expired)
+        ->and($member->fresh()->expiry_date->toDateString())->toBe(now()->subDays(20)->toDateString());
+});
+
 it('changes nothing on a dry run', function () {
     $member = memberStrandedBehindMembership(MemberLifecycle::Expired, now()->addYear());
 

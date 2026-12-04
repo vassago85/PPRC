@@ -156,6 +156,27 @@ class Member extends Model
     }
 
     /**
+     * The latest membership that has not been cancelled is a lifetime one.
+     * A later ordinary membership replaces it, and that one can still renew.
+     */
+    public function isLifetimeMember(): bool
+    {
+        $memberships = $this->relationLoaded('memberships')
+            ? $this->memberships
+            : $this->memberships()->get();
+
+        $current = $memberships
+            ->reject(fn (Membership $membership) => $membership->status === MembershipStatus::Cancelled)
+            ->sortBy(fn (Membership $membership) => [
+                $membership->created_at?->getTimestamp() ?? 0,
+                $membership->id,
+            ])
+            ->last();
+
+        return (bool) $current?->isLifetime();
+    }
+
+    /**
      * Most recent payment row across all of this member's memberships.
      * Surfaces in the admin Members list so a treasurer can see at a
      * glance what reference (and what state) the member is sitting on.
