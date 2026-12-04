@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Site\ContactRequest;
 use App\Mail\ContactFormMessage;
 use App\Models\SiteSetting;
+use App\Services\Security\TurnstileVerifier;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
@@ -24,8 +25,16 @@ class ContactController extends Controller
         ]);
     }
 
-    public function submit(ContactRequest $request): RedirectResponse
+    public function submit(ContactRequest $request, TurnstileVerifier $turnstile): RedirectResponse
     {
+        // Cloudflare Turnstile — no-op when no secret is configured (dev / local).
+        // Throws ValidationException on a failed / missing token, redirecting the
+        // visitor back to the form with the error flashed to the error bag.
+        $turnstile->verify(
+            $request->input('cf-turnstile-response'),
+            $request->ip(),
+        );
+
         $recipient = SiteSetting::get('contact.email');
 
         // Fail loudly in the admin's logs if no inbox is configured yet,

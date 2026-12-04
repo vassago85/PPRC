@@ -4,8 +4,8 @@ namespace App\Actions\Fortify;
 
 use App\Models\User;
 use App\Services\Membership\MemberService;
+use App\Services\Security\TurnstileVerifier;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -43,8 +43,11 @@ class CreateNewUser implements CreatesNewUsers
             'password' => $this->passwordRules(),
         ])->validate();
 
-        // Cloudflare Turnstile verification
-        $this->verifyTurnstile($input['cf-turnstile-response'] ?? null);
+        // Cloudflare Turnstile verification (no-op when no secret is configured).
+        app(TurnstileVerifier::class)->verify(
+            $input['cf-turnstile-response'] ?? null,
+            request()->ip(),
+        );
 
         $user = User::create([
             'name' => $input['name'],
@@ -57,30 +60,4 @@ class CreateNewUser implements CreatesNewUsers
         return $user;
     }
 
-    protected function verifyTurnstile(?string $token): void
-    {
-        $secret = config('services.turnstile.secret_key');
-
-        if (blank($secret)) {
-            return;
-        }
-
-        if (blank($token)) {
-            throw ValidationException::withMessages([
-                'cf-turnstile-response' => ['Please complete the security check.'],
-            ]);
-        }
-
-        $response = Http::asForm()->post('https://challenges.cloudflare.com/turnstile/v0/siteverify', [
-            'secret' => $secret,
-            'response' => $token,
-            'remoteip' => request()->ip(),
-        ]);
-
-        if (! $response->json('success')) {
-            throw ValidationException::withMessages([
-                'cf-turnstile-response' => ['Security verification failed. Please try again.'],
-            ]);
-        }
-    }
 }

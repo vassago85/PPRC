@@ -137,6 +137,23 @@
                                 @enderror
                             </div>
 
+                            {{-- Cloudflare Turnstile (invisible / managed challenge).
+                                 Only renders when a site key is configured in Site settings. --}}
+                            @if (config('services.turnstile.site_key'))
+                                <div class="mt-6">
+                                    <div
+                                        class="cf-turnstile"
+                                        data-sitekey="{{ config('services.turnstile.site_key') }}"
+                                        data-theme="dark"
+                                        data-size="flexible"
+                                    ></div>
+                                    @error('cf-turnstile-response')
+                                        <p class="mt-2 text-xs text-rose-300">{{ $message }}</p>
+                                    @enderror
+                                </div>
+                                <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+                            @endif
+
                             <div class="mt-6 flex flex-col-reverse items-stretch justify-between gap-4 sm:mt-7 sm:flex-row sm:items-center">
                                 <p class="text-xs text-slate-500">
                                     We only use this to reply to your message. No newsletters, no spam.
