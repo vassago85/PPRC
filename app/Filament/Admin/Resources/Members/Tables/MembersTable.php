@@ -47,7 +47,7 @@ class MembersTable
                 'known_as',
                 'user.email',
             ])
-            ->searchPlaceholder('Search name, email, or member #')
+            ->searchPlaceholder('Search members')
             // The default Filament "No records found" is fine when a filter
             // hides everyone, but a truly empty club — or a fresh install —
             // reads better with a first-run prompt than an X.
@@ -55,13 +55,16 @@ class MembersTable
             ->emptyStateHeading('No members in this segment')
             ->emptyStateDescription('Once someone signs up or a segment applies, they will appear here.')
             ->columns([
-                // Membership number: mono, aligned.
+                // Membership number: mono, aligned. Hidden on the signup
+                // tabs — those people have not been issued a number yet,
+                // and a column of blanks is just noise.
                 TextColumn::make('membership_number')
                     ->label('No.')
                     ->fontFamily('mono')
-                    ->state(fn (Member $r) => $r->formattedMembershipNumber() ?? '—')
+                    ->state(fn (Member $r) => $r->formattedMembershipNumber())
                     ->sortable()
-                    ->searchable(),
+                    ->searchable()
+                    ->hidden(fn (object $livewire) => self::onSignupTab($livewire)),
 
                 // Name column with the email underneath. Placeholder addresses
                 // (junior-{uuid}@members.pretoriaprc.co.za) are hidden — the
@@ -76,8 +79,9 @@ class MembersTable
 
                 TextColumn::make('current_membership_type')
                     ->label('Membership')
-                    ->state(fn (Member $r) => $r->currentMembership()?->membershipType?->name ?? '—')
-                    ->color('gray'),
+                    ->state(fn (Member $r) => $r->currentMembership()?->membershipType?->name)
+                    ->color('gray')
+                    ->hidden(fn (object $livewire) => self::onSignupTab($livewire)),
 
                 // Derived rather than the stored lifecycle, so the badge says
                 // what the member is actually waiting on instead of just
@@ -90,11 +94,42 @@ class MembersTable
                     ->color(fn (MemberStanding $state) => $state->color())
                     ->tooltip(fn (MemberStanding $state) => $state->description()),
 
-                TextColumn::make('shooting_disciplines')
+                // How long they have sat in the current signup stage. Only
+                // meaningful while they are still onboarding.
+                TextColumn::make('waiting')
+                    ->label('Waiting')
+                    ->state(fn (Member $record): ?int => $record->daysInStage())
+                    ->formatStateUsing(function (?int $state): ?string {
+                        if ($state === null) {
+                            return null;
+                        }
+
+                        return match (true) {
+                            $state === 0 => 'Today',
+                            $state === 1 => '1 day',
+                            default => "{$state} days",
+                        };
+                    })
+                    ->color(fn (?int $state): string => match (true) {
+                        $state === null => 'gray',
+                        $state > 14 => 'danger',
+                        $state > 7 => 'warning',
+                        default => 'gray',
+                    })
+                    ->sortable(query: function (Builder $query, string $direction): Builder {
+                        $stage = $query->getModel()->qualifyColumn('stage_entered_at');
+                        $created = $query->getModel()->qualifyColumn('created_at');
+                        // "desc" means longest-waiting first, which is the
+                        // earlier timestamp.
+                        $timestampDirection = $direction === 'desc' ? 'asc' : 'desc';
+
+                        return $query->orderByRaw("coalesce({$stage}, {$created}) {$timestampDirection}");
+                    })
+                    ->visible(fn (object $livewire) => self::onSignupTab($livewire)),
+
+                ViewColumn::make('shooting_disciplines')
                     ->label('Discipline')
-                    ->badge()
-                    ->separator(',')
-                    ->color('info')
+                    ->view('filament.admin.resources.members.columns.disciplines')
                     ->toggleable(),
 
                 TextColumn::make('join_date')
@@ -102,15 +137,14 @@ class MembersTable
                     ->date('d M Y')
                     ->sortable()
                     ->color('gray')
-                    ->placeholder('—')
                     ->toggleable(),
 
                 TextColumn::make('expiry_date')
                     ->label('Expires')
                     ->date('d M Y')
                     ->color(fn ($record) => $record->expiry_date && $record->expiry_date->isPast() ? 'danger' : null)
-                    ->placeholder('—')
-                    ->sortable(),
+                    ->sortable()
+                    ->hidden(fn (object $livewire) => self::onSignupTab($livewire)),
 
                 // The following two are hidden by default — they inflate the
                 // roster width unless a treasurer needs them.
@@ -120,7 +154,6 @@ class MembersTable
                     ->copyable()
                     ->copyMessage('Reference copied')
                     ->fontFamily('mono')
-                    ->placeholder('—')
                     ->toggleable(isToggledHiddenByDefault: true)
                     ->searchable(query: function ($query, string $search) {
                         $term = SearchTerm::make($query, $search);
@@ -133,14 +166,13 @@ class MembersTable
                     ->label('Last payment')
                     ->state(fn (Member $r) => $r->latestPayment()?->status)
                     ->badge()
-                    ->formatStateUsing(fn (?PaymentStatus $state) => $state?->label() ?? '—')
+                    ->formatStateUsing(fn (?PaymentStatus $state) => $state?->label())
                     ->color(fn (?PaymentStatus $state) => $state?->color() ?? 'gray')
                     ->toggleable(isToggledHiddenByDefault: true),
 
                 TextColumn::make('saprf_membership_number')
                     ->label('SAPRF #')
-                    ->toggleable(isToggledHiddenByDefault: true)
-                    ->placeholder('—'),
+                    ->toggleable(isToggledHiddenByDefault: true),
             ])
             ->recordActions([
                 // One primary action per row, chosen from the member's state.
@@ -199,6 +231,17 @@ class MembersTable
                     DeleteBulkAction::make(),
                 ]),
             ]);
+    }
+
+    /**
+     * Onboarding and Awaiting email are people who have not finished
+     * signing up. Number, plan, and expiry do not exist for them yet.
+     */
+    private static function onSignupTab(object $livewire): bool
+    {
+        $tab = $livewire->activeTab ?? 'all';
+
+        return in_array($tab, ['onboarding', 'awaiting_email'], true);
     }
 
     /**

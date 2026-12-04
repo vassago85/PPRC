@@ -442,6 +442,17 @@
     margin-left: 0.25rem;
 }
 
+.ui-chip-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem;
+}
+
+.ui-chip-row .ui-chip {
+    margin-left: 0;
+}
+
 /* Bulk bar (replaces toolbar in place) */
 .ui-bulk-bar {
     display: flex;
