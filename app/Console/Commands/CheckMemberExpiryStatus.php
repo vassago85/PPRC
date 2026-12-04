@@ -26,8 +26,9 @@ use Illuminate\Support\Carbon;
  * admin to guess what it should have been.
  *
  * Additionally expires Membership rows whose period_end has passed while still
- * marked "active", then pulls each member's lifecycle and expiry_date up to the
- * best membership they still hold, keeping the two in sync.
+ * marked "active". Lifetime rows are left active and any that were already
+ * marked expired are put back, then each member's lifecycle and expiry_date
+ * are pulled up to the best membership they still hold.
  */
 class CheckMemberExpiryStatus extends Command
 {
@@ -43,6 +44,7 @@ class CheckMemberExpiryStatus extends Command
         $stats = ['expired' => 0, 'reactivated' => 0, 'skipped' => 0];
 
         $expiredMemberships = $this->expireStaleMembershipRows($today, $dryRun);
+        $restoredLifetime = $this->restoreLifetimeMemberships($dryRun);
         $resynced = $this->syncMembersToActiveMemberships($dryRun);
 
         $members = Member::query()
@@ -81,6 +83,7 @@ class CheckMemberExpiryStatus extends Command
         $prefix = $dryRun ? '[DRY RUN] ' : '';
         $this->table(['action', 'count'], [
             ["{$prefix}Membership rows expired", $expiredMemberships],
+            ["{$prefix}Lifetime memberships restored", $restoredLifetime],
             ["{$prefix}Members resynced to active membership", $resynced],
             ["{$prefix}Members expired", $stats['expired']],
             ["{$prefix}Members reactivated", $stats['reactivated']],
@@ -98,20 +101,54 @@ class CheckMemberExpiryStatus extends Command
      */
     protected function expireStaleMembershipRows(Carbon $today, bool $dryRun): int
     {
-        $query = Membership::query()
+        $ids = Membership::query()
             ->where('status', MembershipStatus::Active->value)
             ->whereNotNull('period_end')
-            ->where('period_end', '<', $today->toDateString());
+            ->where('period_end', '<', $today->toDateString())
+            ->get()
+            ->reject(fn (Membership $membership) => $membership->isLifetime())
+            ->modelKeys();
 
-        $count = $query->count();
+        $count = count($ids);
 
         if ($count > 0 && ! $dryRun) {
-            $query->update(['status' => MembershipStatus::Expired->value]);
+            Membership::query()
+                ->whereIn('id', $ids)
+                ->update(['status' => MembershipStatus::Expired->value]);
         }
 
         if ($count > 0) {
             $label = $dryRun ? '[DRY RUN] ' : '';
             $this->info("{$label}Expired {$count} stale membership row(s).");
+        }
+
+        return $count;
+    }
+
+    /**
+     * A lifetime membership never lapses. Rows the old expiry pass marked
+     * expired are put back to active so the sync below can clear the member's
+     * expiry date and drop them out of the renewal reminder.
+     */
+    protected function restoreLifetimeMemberships(bool $dryRun): int
+    {
+        $ids = Membership::query()
+            ->where('status', MembershipStatus::Expired->value)
+            ->get()
+            ->filter(fn (Membership $membership) => $membership->isLifetime())
+            ->modelKeys();
+
+        $count = count($ids);
+
+        if ($count > 0 && ! $dryRun) {
+            Membership::query()
+                ->whereIn('id', $ids)
+                ->update(['status' => MembershipStatus::Active->value]);
+        }
+
+        if ($count > 0) {
+            $label = $dryRun ? '[DRY RUN] ' : '';
+            $this->info("{$label}Restored {$count} lifetime membership row(s).");
         }
 
         return $count;
@@ -125,8 +162,8 @@ class CheckMemberExpiryStatus extends Command
      * expired despite holding a valid membership. Running the sync here repairs
      * that drift instead of waiting for someone to re-save the membership.
      *
-     * Runs after the stale rows above are expired, so only genuinely current
-     * memberships are considered.
+     * Runs after stale rows are expired and lifetime rows are restored, so a
+     * life member's stored expiry date is cleared here.
      */
     protected function syncMembersToActiveMemberships(bool $dryRun): int
     {

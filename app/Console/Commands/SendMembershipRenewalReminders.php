@@ -14,8 +14,8 @@ use Illuminate\Support\Facades\Mail;
  * Sends renewal reminders to members whose membership is about to expire
  * (Active + expiry_date inside --before-days) and to members who recently
  * lapsed (Expired + expiry_date inside --lapsed-days). Skips Suspended,
- * Resigned, Inactive (>6mo lapsed), Unverified, Pending and any member
- * without a valid email address.
+ * Resigned, Inactive (>6mo lapsed), Unverified, Pending, lifetime members,
+ * and any member without a valid email address.
  *
  * The mail body includes a signed self-cancellation link so members can
  * opt out without contacting the secretary.
@@ -59,7 +59,7 @@ class SendMembershipRenewalReminders extends Command
         $throttleCutoff = $throttleDays > 0 ? Carbon::now()->subDays($throttleDays) : null;
 
         $query = Member::query()
-            ->with('user')
+            ->with(['user', 'memberships'])
             ->whereNotNull('expiry_date')
             ->whereNull('resigned_at');
 
@@ -114,6 +114,13 @@ class SendMembershipRenewalReminders extends Command
             $email = strtolower(trim((string) $member->user?->email));
             if ($email === '') {
                 $this->line("  - {$member->membership_number} {$member->fullName()} → skipped (no email).");
+                $skipped++;
+
+                continue;
+            }
+
+            if ($member->isLifetimeMember()) {
+                $this->line("  - {$member->membership_number} {$member->fullName()} → skipped (lifetime member).");
                 $skipped++;
 
                 continue;

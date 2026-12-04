@@ -172,6 +172,17 @@ class MemberService
             $updates['signup_reminder_sent_at'] = null;
         }
 
+        // Lifetime rows never renew. A stored end date — a leftover annual
+        // expiry, or the 100-year placeholder on the Life Member type — must
+        // not stay on the member, or the reminder mail treats them as due.
+        if ($membership->isLifetime()) {
+            if ($member->expiry_date !== null) {
+                $updates['expiry_date'] = null;
+            }
+
+            return $updates;
+        }
+
         $periodEnd = $membership->period_end;
 
         // A null period_end means a membership that never expires, so any date
