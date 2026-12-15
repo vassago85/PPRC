@@ -14,6 +14,14 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
 
+beforeEach(function () {
+    // These tests exercise the EFT proof-upload path; the feature flag that
+    // governs whether the portal accepts POPs defaults to OFF since members
+    // were being asked to upload them unchecked. Flip it on so the existing
+    // flow under test still runs.
+    config(['payments.eft_enabled' => true]);
+});
+
 function makeUpcomingMatchEntry(): array
 {
     $format = MatchFormat::firstOrCreate(

@@ -35,11 +35,20 @@ return [
         'scheme' => env('MAILGUN_SCHEME', 'https'),
     ],
 
-    'paystack' => [
-        'public_key' => env('PAYSTACK_PUBLIC_KEY'),
-        'secret_key' => env('PAYSTACK_SECRET_KEY'),
-        'webhook_secret' => env('PAYSTACK_WEBHOOK_SECRET'),
-        'currency' => env('PAYSTACK_CURRENCY', 'ZAR'),
+    /*
+    | Shooting Sports is the partner site that hosts the pay page and talks
+    | to Paystack on PPRC's behalf (see docs/superpowers/specs/
+    | 2026-12-15-pprc-partner-payments-design.md). PPRC never holds Paystack
+    | keys of its own any more — these four values identify this club to
+    | Shooting Sports and verify notifications coming back the other way.
+    | Can be overridden at runtime from Site Settings
+    | (RuntimeConfigServiceProvider::applyShootingSportsConfig()).
+    */
+    'shootingsports' => [
+        'base_url' => env('SHOOTINGSPORTS_BASE_URL', 'https://shootingsports.co.za'),
+        'key_id' => env('SHOOTINGSPORTS_KEY_ID'),
+        'signing_secret' => env('SHOOTINGSPORTS_SIGNING_SECRET'),
+        'webhook_secret' => env('SHOOTINGSPORTS_WEBHOOK_SECRET'),
     ],
 
     'slack' => [

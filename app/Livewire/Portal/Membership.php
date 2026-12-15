@@ -6,6 +6,7 @@ use App\Enums\MembershipStatus;
 use App\Enums\PaymentProvider;
 use App\Enums\PaymentStatus;
 use App\Enums\RenewalSource;
+use App\Livewire\Concerns\StartsCardCheckout;
 use App\Models\Member;
 use App\Models\Membership as MembershipModel;
 use App\Models\MembershipPayment;
@@ -14,6 +15,9 @@ use App\Services\Membership\MembershipTypeService;
 use App\Services\Membership\PaymentReferenceGenerator;
 use App\Services\Membership\RenewalService;
 use App\Services\Membership\SubMemberRegistrar;
+use App\Services\Payments\ShootingSports\ShootingSportsGateway;
+use App\Support\Payments\CardPayments;
+use App\Support\Payments\EftPayments;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
@@ -25,6 +29,7 @@ use Livewire\WithFileUploads;
 #[Title('My Membership')]
 class Membership extends Component
 {
+    use StartsCardCheckout;
     use WithFileUploads;
 
     public $proofUpload = null;
@@ -343,6 +348,61 @@ class Membership extends Component
             : 'Application submitted — your banking details and reference are below.');
     }
 
+    /**
+     * Whether the Shooting Sports card gateway is wired up on this deploy —
+     * same signal the Dashboard uses to decide if the "Pay by card" button
+     * should render on the pending-payment banking block.
+     */
+    #[Computed]
+    public function cardEnabled(): bool
+    {
+        return CardPayments::enabled();
+    }
+
+    /**
+     * Mirrors Dashboard::eftEnabled — governs whether the EFT reference +
+     * bank details + proof-upload panel shows anywhere on this page.
+     */
+    #[Computed]
+    public function eftEnabled(): bool
+    {
+        return EftPayments::enabled();
+    }
+
+    /**
+     * Pay the currently pending membership payment by card. Pulls the pending
+     * EFT payment row off the current membership and hands off to the shared
+     * card-checkout starter — same shape as Dashboard::payByCardMembership().
+     */
+    public function payByCardMembership(ShootingSportsGateway $gateway, int $paymentId)
+    {
+        // Scoped to the household so a tampered id can't settle (or expose)
+        // another member's payment reference.
+        $payment = MembershipPayment::query()
+            ->whereHas('membership', fn ($q) => $q->whereIn('member_id', $this->householdMemberIds()))
+            ->with('membership')
+            ->findOrFail($paymentId);
+
+        $user = auth()->user();
+        if (! $user) {
+            session()->flash('flash_error', 'Please sign in again to pay by card.');
+            return null;
+        }
+
+        $typeName = $payment->membership?->membership_type_name_snapshot ?? 'PPRC membership';
+
+        return $this->startCardCheckout(
+            gateway: $gateway,
+            purpose: \App\Models\CardCheckout::PURPOSE_MEMBERSHIP,
+            payableType: MembershipPayment::class,
+            payableId: $payment->id,
+            reference: $payment->reference,
+            amountCents: (int) $payment->amount_cents,
+            email: (string) $user->email,
+            description: $typeName.' · '.$payment->reference,
+        );
+    }
+
     public function startEftPayment(int $membershipId): void
     {
         $membership = MembershipModel::whereIn('member_id', $this->householdMemberIds())->findOrFail($membershipId);
@@ -365,6 +425,11 @@ class Membership extends Component
 
     public function uploadProof(int $paymentId): void
     {
+        if (! EftPayments::enabled()) {
+            session()->flash('flash_error', 'EFT proof-of-payment uploads are no longer accepted. Please pay by card instead.');
+            return;
+        }
+
         $this->validate(['proofUpload' => ['required', 'file', 'max:8192', 'mimes:pdf,jpg,jpeg,png']]);
 
         // Widened from "my membership" to "any household membership" so a

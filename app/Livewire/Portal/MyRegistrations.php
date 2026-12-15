@@ -3,8 +3,12 @@
 namespace App\Livewire\Portal;
 
 use App\Enums\EventRegistrationStatus;
+use App\Livewire\Concerns\StartsCardCheckout;
+use App\Models\CardCheckout;
 use App\Models\EventRegistration;
 use App\Models\Member;
+use App\Services\Payments\ShootingSports\ShootingSportsGateway;
+use App\Support\Payments\CardPayments;
 use Illuminate\Support\Collection;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
@@ -16,6 +20,7 @@ use Livewire\WithFileUploads;
 #[Title('My Registrations')]
 class MyRegistrations extends Component
 {
+    use StartsCardCheckout;
     use WithFileUploads;
 
     /** @var array<int, mixed> Proof-of-payment uploads keyed by registration id. */
@@ -123,8 +128,68 @@ class MyRegistrations extends Component
         session()->flash('flash', 'Withdrawn from ' . $reg->event->title . '.');
     }
 
+    /**
+     * Whether the Shooting Sports card gateway is wired up on this deploy.
+     * Controls the "Pay by card" button on the payment-due match entry card
+     * so a half-configured deploy doesn't surface a button that'd 500 on click.
+     */
+    #[Computed]
+    public function cardEnabled(): bool
+    {
+        return CardPayments::enabled();
+    }
+
+    #[Computed]
+    public function eftEnabled(): bool
+    {
+        return \App\Support\Payments\EftPayments::enabled();
+    }
+
+    /**
+     * Start a Shooting Sports card checkout for a single payment-due match
+     * entry. Household-scoped — the id passed by the UI must belong to a
+     * member in this adult's household.
+     */
+    public function payByCardMatchEntry(ShootingSportsGateway $gateway, int $registrationId)
+    {
+        $reg = EventRegistration::query()
+            ->whereIn('member_id', $this->householdMemberIds())
+            ->whereHas('event', fn ($q) => $q->where('start_date', '>=', today()))
+            ->with(['event', 'member'])
+            ->findOrFail($registrationId);
+
+        if (! $reg->awaitingPayment()) {
+            session()->flash('flash_error', 'This entry has nothing left to pay.');
+            return null;
+        }
+
+        $user = auth()->user();
+        $amountCents = (int) ($reg->effectiveFeeCents() ?? 0);
+
+        if ($amountCents <= 0) {
+            session()->flash('flash_error', 'This entry has no fee to pay by card.');
+            return null;
+        }
+
+        return $this->startCardCheckout(
+            gateway: $gateway,
+            purpose: CardCheckout::PURPOSE_MATCH_ENTRY,
+            payableType: EventRegistration::class,
+            payableId: $reg->id,
+            reference: $reg->paymentReference(),
+            amountCents: $amountCents,
+            email: (string) $user->email,
+            description: ($reg->event?->title ?? 'PPRC match').' · '.$reg->shooterName(),
+        );
+    }
+
     public function uploadProof(int $registrationId): void
     {
+        if (! \App\Support\Payments\EftPayments::enabled()) {
+            session()->flash('flash_error', 'EFT proof-of-payment uploads are no longer accepted. Please pay by card instead.');
+            return;
+        }
+
         abort_if($this->householdMemberIds() === [], 404);
 
         $this->validate([

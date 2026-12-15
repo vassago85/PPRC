@@ -31,6 +31,7 @@ class ShopOrder extends Model
         'eft_reference',
         'proof_path',
         'submitted_at',
+        'confirmed_at',
     ];
 
     protected function casts(): array
@@ -42,6 +43,7 @@ class ShopOrder extends Model
             'total_cents' => 'integer',
             'payment_provider' => PaymentProvider::class,
             'submitted_at' => 'datetime',
+            'confirmed_at' => 'datetime',
         ];
     }
 

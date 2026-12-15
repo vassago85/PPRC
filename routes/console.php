@@ -26,3 +26,11 @@ Schedule::command('members:send-renewal-reminders --sleep=2')
 Schedule::command('members:cleanup-stale-signups --sleep=2')
     ->weeklyOn(1, '05:00')
     ->withoutOverlapping();
+
+// Safety net for the Shooting Sports card-payment flow. The signed webhook
+// handles most card payments within seconds of the charge; this fills in the
+// gap when PPRC was down during the notification, the webhook queue was
+// backed up, or the member closed the pay page without clicking back.
+Schedule::command('payments:reconcile-card')
+    ->hourly()
+    ->withoutOverlapping();

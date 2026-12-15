@@ -18,6 +18,11 @@ use Livewire\Livewire;
 
 beforeEach(function () {
     $this->seed(MembershipTypesSeeder::class);
+
+    // The POP-upload test in this file hits the uploadProof action, which is
+    // now gated by the member-facing EFT toggle (defaults OFF). Flip it on so
+    // the household-authorization assertions run against the intended path.
+    config(['payments.eft_enabled' => true]);
 });
 
 function familyParent(?Carbon $periodEnd = null): Member

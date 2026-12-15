@@ -6,6 +6,7 @@ use App\Enums\MembershipStatus;
 use App\Enums\PaymentProvider;
 use App\Enums\PaymentStatus;
 use App\Enums\RenewalSource;
+use App\Livewire\Concerns\StartsCardCheckout;
 use App\Models\Event;
 use App\Models\EventResult;
 use App\Models\Member;
@@ -15,6 +16,9 @@ use App\Models\MembershipType;
 use App\Services\Membership\MembershipTypeService;
 use App\Services\Membership\PaymentReferenceGenerator;
 use App\Services\Membership\RenewalService;
+use App\Services\Payments\ShootingSports\ShootingSportsGateway;
+use App\Support\Payments\CardPayments;
+use App\Support\Payments\EftPayments;
 use Illuminate\Support\Collection;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
@@ -27,6 +31,7 @@ use Livewire\WithFileUploads;
 #[Title('Dashboard')]
 class Dashboard extends Component
 {
+    use StartsCardCheckout;
     use WithFileUploads;
 
     /**
@@ -250,8 +255,69 @@ class Dashboard extends Component
             : 'Application submitted — see your payment details below.');
     }
 
+    /**
+     * Whether the Shooting Sports card gateway is wired up on this deploy.
+     * Drives the visibility of the "Pay by card" button under the EFT
+     * instructions — if the four partner settings aren't all set, the card
+     * CTA stays hidden and only EFT is offered.
+     */
+    #[Computed]
+    public function cardEnabled(): bool
+    {
+        return CardPayments::enabled();
+    }
+
+    /**
+     * When OFF (per Site Settings → Bank (EFT) → "Accept EFT"), the portal
+     * hides EFT reference, bank details and the proof-of-payment upload.
+     * Members see the card button only; if card is also off, they see the
+     * "contact the club" fallback rendered by the banking-details component.
+     */
+    #[Computed]
+    public function eftEnabled(): bool
+    {
+        return EftPayments::enabled();
+    }
+
+    /**
+     * Start a Shooting Sports card checkout for the currently pending
+     * membership payment and redirect to their pay page. Reuses an existing
+     * pending card_checkouts row if one is live (within SS's 24-hour window)
+     * so the member can press "Pay by card" twice without creating a duplicate.
+     */
+    public function payByCardMembership(ShootingSportsGateway $gateway)
+    {
+        $payment = $this->pendingPayment;
+        $user = auth()->user();
+
+        if (! $payment || ! $user) {
+            session()->flash('flash_error', 'There\'s no pending payment to pay by card right now.');
+            return null;
+        }
+
+        $typeName = $payment->membership?->membership_type_name_snapshot ?? 'PPRC membership';
+
+        return $this->startCardCheckout(
+            gateway: $gateway,
+            purpose: \App\Models\CardCheckout::PURPOSE_MEMBERSHIP,
+            payableType: MembershipPayment::class,
+            payableId: $payment->id,
+            reference: $payment->reference,
+            amountCents: (int) $payment->amount_cents,
+            email: (string) $user->email,
+            description: $typeName.' · '.$payment->reference,
+        );
+    }
+
     public function uploadProof(int $paymentId): void
     {
+        // Server-side guard so a stale tab can't still POST a POP once EFT
+        // has been switched off from Site Settings.
+        if (! EftPayments::enabled()) {
+            session()->flash('flash_error', 'EFT proof-of-payment uploads are no longer accepted. Please pay by card instead.');
+            return;
+        }
+
         $this->validate(['proofUpload' => ['required', 'file', 'max:8192', 'mimes:pdf,jpg,jpeg,png']]);
 
         $payment = MembershipPayment::whereHas(

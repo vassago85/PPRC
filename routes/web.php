@@ -19,7 +19,8 @@ use App\Http\Controllers\Site\MembershipController;
 use App\Http\Controllers\Site\ResultController;
 use App\Http\Controllers\Site\ShopController;
 use App\Http\Controllers\Site\ShopWaitlistController;
-use App\Http\Controllers\Webhooks\PaystackWebhookController;
+use App\Http\Controllers\Payments\CardReturnController;
+use App\Http\Controllers\Webhooks\ShootingSportsWebhookController;
 use App\Livewire\Portal\Dashboard;
 use App\Livewire\Portal\Documents;
 use App\Livewire\Portal\EndorsementApply;
@@ -159,5 +160,13 @@ Route::middleware(['web', 'auth', 'verified'])->prefix('portal')->name('portal.'
         ->name('account.primary-email.update');
 });
 
-Route::post('/webhooks/paystack', PaystackWebhookController::class)
-    ->name('webhooks.paystack');
+// Signed notifications from the Shooting Sports partner-checkout gateway.
+// HMAC check happens in the controller; CSRF is excluded in bootstrap/app.php.
+Route::post('/webhooks/shootingsports', ShootingSportsWebhookController::class)
+    ->name('webhooks.shootingsports');
+
+// Browser bounce-back from the Shooting Sports pay page. Auth-only; owner
+// check in the controller — don't leak checkout existence to strangers.
+Route::get('/payments/card/return', CardReturnController::class)
+    ->middleware(['web', 'auth', 'verified'])
+    ->name('payments.card.return');

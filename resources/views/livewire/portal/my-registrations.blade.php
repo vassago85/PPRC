@@ -87,65 +87,93 @@
                         </div>
                     </div>
 
-                    <div class="grid gap-3 sm:grid-cols-2">
-                        <div class="rounded-lg border border-white/10 bg-white/5 px-4 py-3">
-                            <p class="text-[10px] font-semibold uppercase tracking-widest text-slate-500">Payment reference</p>
-                            <p class="mt-1 font-mono text-lg font-bold tracking-wider text-white">{{ $reg->paymentReference() }}</p>
-                            <p class="mt-1 text-xs text-slate-400">Use this exact reference when paying</p>
-                        </div>
-                        @if ($bankName || $accountNumber)
+                    @if ($this->eftEnabled)
+                        <div class="grid gap-3 sm:grid-cols-2">
                             <div class="rounded-lg border border-white/10 bg-white/5 px-4 py-3">
-                                <dl class="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
-                                    @if ($accountName)
-                                        <dt class="text-slate-500">Account</dt>
-                                        <dd class="text-white">{{ $accountName }}</dd>
-                                    @endif
-                                    @if ($bankName)
-                                        <dt class="text-slate-500">Bank</dt>
-                                        <dd class="text-white">{{ $bankName }}</dd>
-                                    @endif
-                                    @if ($accountNumber)
-                                        <dt class="text-slate-500">Acc. number</dt>
-                                        <dd class="font-mono text-white">{{ $accountNumber }}</dd>
-                                    @endif
-                                    @if ($branchCode)
-                                        <dt class="text-slate-500">Branch</dt>
-                                        <dd class="font-mono text-white">{{ $branchCode }}</dd>
-                                    @endif
-                                    @if ($accountType)
-                                        <dt class="text-slate-500">Type</dt>
-                                        <dd class="capitalize text-white">{{ $accountType }}</dd>
-                                    @endif
-                                </dl>
+                                <p class="text-[10px] font-semibold uppercase tracking-widest text-slate-500">Payment reference</p>
+                                <p class="mt-1 font-mono text-lg font-bold tracking-wider text-white">{{ $reg->paymentReference() }}</p>
+                                <p class="mt-1 text-xs text-slate-400">Use this exact reference when paying</p>
                             </div>
-                        @endif
-                    </div>
-
-                    <div class="border-t border-white/10 pt-4">
-                        @if ($reg->payment_proof_path)
-                            <div class="flex flex-wrap items-center gap-2 text-sm text-emerald-300">
-                                <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="m4.5 12.75 6 6 9-13.5" /></svg>
-                                <span>Proof uploaded{{ $reg->proof_submitted_at ? ' on '.$reg->proof_submitted_at->format('d M Y') : '' }} — awaiting confirmation.</span>
-                            </div>
-                            <p class="mt-2 text-xs text-slate-500">Paid a different way or need to replace it? Upload again below.</p>
-                        @else
-                            <p class="text-sm font-medium text-slate-300">Once paid, upload your proof of payment:</p>
-                        @endif
-
-                        <div class="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center">
-                            <input id="proof-{{ $reg->id }}" type="file" wire:model="proofUploads.{{ $reg->id }}"
-                                aria-label="Proof of payment for {{ $reg->event->title }}"
-                                @error('proofUploads.'.$reg->id) aria-invalid="true" aria-describedby="proof-error-{{ $reg->id }}" @enderror
-                                class="text-sm text-slate-400 file:mr-3 file:rounded-lg file:border-0 file:bg-white/10 file:px-3 file:py-2 file:text-sm file:font-medium file:text-white hover:file:bg-white/15" />
-                            <button type="button" wire:click="uploadProof({{ $reg->id }})" wire:loading.attr="disabled" wire:target="uploadProof({{ $reg->id }}),proofUploads.{{ $reg->id }}"
-                                class="inline-flex items-center justify-center gap-2 rounded-lg bg-amber-500 px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-amber-400 disabled:opacity-50">
-                                <span wire:loading.remove wire:target="uploadProof({{ $reg->id }}),proofUploads.{{ $reg->id }}">Upload proof</span>
-                                <span wire:loading wire:target="uploadProof({{ $reg->id }}),proofUploads.{{ $reg->id }}" class="h-4 w-4 animate-spin rounded-full border-2 border-slate-950/30 border-t-slate-950"></span>
-                            </button>
+                            @if ($bankName || $accountNumber)
+                                <div class="rounded-lg border border-white/10 bg-white/5 px-4 py-3">
+                                    <dl class="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
+                                        @if ($accountName)
+                                            <dt class="text-slate-500">Account</dt>
+                                            <dd class="text-white">{{ $accountName }}</dd>
+                                        @endif
+                                        @if ($bankName)
+                                            <dt class="text-slate-500">Bank</dt>
+                                            <dd class="text-white">{{ $bankName }}</dd>
+                                        @endif
+                                        @if ($accountNumber)
+                                            <dt class="text-slate-500">Acc. number</dt>
+                                            <dd class="font-mono text-white">{{ $accountNumber }}</dd>
+                                        @endif
+                                        @if ($branchCode)
+                                            <dt class="text-slate-500">Branch</dt>
+                                            <dd class="font-mono text-white">{{ $branchCode }}</dd>
+                                        @endif
+                                        @if ($accountType)
+                                            <dt class="text-slate-500">Type</dt>
+                                            <dd class="capitalize text-white">{{ $accountType }}</dd>
+                                        @endif
+                                    </dl>
+                                </div>
+                            @endif
                         </div>
-                        @error('proofUploads.'.$reg->id)
-                            <p id="proof-error-{{ $reg->id }}" class="mt-2 text-xs text-red-400" role="alert">{{ $message }}</p>
-                        @enderror
+                    @endif
+
+                    <div @class(['border-t border-white/10 pt-4' => $this->eftEnabled])>
+                        @if ($this->cardEnabled && ! $reg->payment_proof_path)
+                            {{-- Shooting Sports card option. Copy adapts to whether EFT
+                                 is still offered so the lead line reads naturally. --}}
+                            <div class="rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-4" data-testid="match-pay-by-card-{{ $reg->id }}">
+                                <p class="text-sm font-semibold text-emerald-300">
+                                    {{ $this->eftEnabled ? 'Prefer to pay by card?' : 'Pay by card' }}
+                                </p>
+                                <p class="mt-1 text-xs text-slate-300">
+                                    You'll jump to the Shooting Sports pay page to enter your card, then come straight back here.
+                                </p>
+                                <button type="button" wire:click="payByCardMatchEntry({{ $reg->id }})" wire:loading.attr="disabled" wire:target="payByCardMatchEntry({{ $reg->id }})"
+                                        class="mt-3 inline-flex items-center gap-2 rounded-md bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-60">
+                                    <span wire:loading.remove wire:target="payByCardMatchEntry({{ $reg->id }})">Pay by card on Shooting Sports →</span>
+                                    <span wire:loading wire:target="payByCardMatchEntry({{ $reg->id }})" class="h-4 w-4 animate-spin rounded-full border-2 border-slate-950/30 border-t-slate-950"></span>
+                                </button>
+                            </div>
+                        @endif
+
+                        @if ($this->eftEnabled)
+                            @if ($reg->payment_proof_path)
+                                <div class="mt-3 flex flex-wrap items-center gap-2 text-sm text-emerald-300">
+                                    <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="m4.5 12.75 6 6 9-13.5" /></svg>
+                                    <span>Proof uploaded{{ $reg->proof_submitted_at ? ' on '.$reg->proof_submitted_at->format('d M Y') : '' }} — awaiting confirmation.</span>
+                                </div>
+                                <p class="mt-2 text-xs text-slate-500">Paid a different way or need to replace it? Upload again below.</p>
+                            @else
+                                <p class="mt-3 text-sm font-medium text-slate-300">Or, once paid by EFT, upload your proof of payment:</p>
+                            @endif
+
+                            <div class="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center">
+                                <input id="proof-{{ $reg->id }}" type="file" wire:model="proofUploads.{{ $reg->id }}"
+                                    aria-label="Proof of payment for {{ $reg->event->title }}"
+                                    @error('proofUploads.'.$reg->id) aria-invalid="true" aria-describedby="proof-error-{{ $reg->id }}" @enderror
+                                    class="text-sm text-slate-400 file:mr-3 file:rounded-lg file:border-0 file:bg-white/10 file:px-3 file:py-2 file:text-sm file:font-medium file:text-white hover:file:bg-white/15" />
+                                <button type="button" wire:click="uploadProof({{ $reg->id }})" wire:loading.attr="disabled" wire:target="uploadProof({{ $reg->id }}),proofUploads.{{ $reg->id }}"
+                                    class="inline-flex items-center justify-center gap-2 rounded-lg bg-amber-500 px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-amber-400 disabled:opacity-50">
+                                    <span wire:loading.remove wire:target="uploadProof({{ $reg->id }}),proofUploads.{{ $reg->id }}">Upload proof</span>
+                                    <span wire:loading wire:target="uploadProof({{ $reg->id }}),proofUploads.{{ $reg->id }}" class="h-4 w-4 animate-spin rounded-full border-2 border-slate-950/30 border-t-slate-950"></span>
+                                </button>
+                            </div>
+                            @error('proofUploads.'.$reg->id)
+                                <p id="proof-error-{{ $reg->id }}" class="mt-2 text-xs text-red-400" role="alert">{{ $message }}</p>
+                            @enderror
+                        @endif
+
+                        @if (! $this->eftEnabled && ! $this->cardEnabled)
+                            <p class="text-sm text-amber-200">
+                                Payment is temporarily unavailable — please contact the club to arrange payment for this entry.
+                            </p>
+                        @endif
                     </div>
                 </div>
             @endforeach

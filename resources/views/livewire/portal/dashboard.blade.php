@@ -69,7 +69,12 @@
             {{-- Pending payment: show full banking details + upload --}}
             @if ($this->renewalState === 'pending_payment' && $this->pendingPayment)
                 <div class="mt-6">
-                    <x-portal.banking-details :payment="$this->pendingPayment" />
+                    <x-portal.banking-details
+                        :payment="$this->pendingPayment"
+                        :card-enabled="$this->cardEnabled"
+                        :eft-enabled="$this->eftEnabled"
+                        card-action="payByCardMembership"
+                    />
                 </div>
 
             {{-- Awaiting approval: proof uploaded, committee reviewing --}}

@@ -105,7 +105,12 @@
                     @endphp
                     @if ($pending)
                         <div class="mt-6">
-                            <x-portal.banking-details :payment="$pending" />
+                            <x-portal.banking-details
+                                :payment="$pending"
+                                :card-enabled="$this->cardEnabled"
+                                :eft-enabled="$this->eftEnabled"
+                                card-action="payByCardMembership({{ $pending->id }})"
+                            />
                         </div>
                     @else
                         <div class="mt-6">
@@ -368,7 +373,12 @@
                                 @if ($isSpouse && $sm && $sm->status === App\Enums\MembershipStatus::PendingPayment)
                                     <div class="mt-4">
                                         @if ($pending)
-                                            <x-portal.banking-details :payment="$pending" />
+                                            <x-portal.banking-details
+                                                :payment="$pending"
+                                                :card-enabled="$this->cardEnabled"
+                                                :eft-enabled="$this->eftEnabled"
+                                                card-action="payByCardMembership({{ $pending->id }})"
+                                            />
                                         @else
                                             <button type="button" wire:click="startEftPayment({{ $sm->id }})" wire:loading.attr="disabled"
                                                 class="inline-flex items-center gap-2 rounded-lg bg-white px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-slate-200 disabled:opacity-50">

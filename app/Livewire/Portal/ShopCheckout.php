@@ -4,12 +4,15 @@ namespace App\Livewire\Portal;
 
 use App\Enums\PaymentProvider;
 use App\Enums\ShopOrderStatus;
+use App\Livewire\Concerns\StartsCardCheckout;
+use App\Models\CardCheckout;
 use App\Models\Member;
 use App\Models\ShopOrder;
 use App\Models\ShopOrderLine;
 use App\Models\ShopProduct;
 use App\Models\ShopRun;
 use App\Models\SiteSetting;
+use App\Services\Payments\ShootingSports\ShootingSportsGateway;
 use Illuminate\Support\Facades\DB;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
@@ -21,6 +24,7 @@ use Livewire\WithFileUploads;
 #[Title('Shop order')]
 class ShopCheckout extends Component
 {
+    use StartsCardCheckout;
     use WithFileUploads;
 
     public ShopRun $run;
@@ -241,6 +245,11 @@ class ShopCheckout extends Component
 
     public function uploadProof(): void
     {
+        if (! \App\Support\Payments\EftPayments::enabled()) {
+            session()->flash('flash_error', 'EFT proof-of-payment uploads are no longer accepted. Please pay by card instead.');
+            return;
+        }
+
         $this->validate([
             'proofUpload' => ['required', 'file', 'max:8192', 'mimes:pdf,jpg,jpeg,png'],
         ]);
@@ -262,6 +271,44 @@ class ShopCheckout extends Component
         session()->flash('flash', 'Proof of payment uploaded. The committee will verify your order.');
     }
 
+    /**
+     * Start a Shooting Sports card checkout for this shop order. Only valid
+     * once the order has been confirmed to pending_payment with an
+     * eft_reference generated — the view hides the button otherwise, but we
+     * re-check here so a crafted wire:call can't pay for an in-progress
+     * draft order.
+     */
+    public function payByCard(ShootingSportsGateway $gateway)
+    {
+        $order = ShopOrder::query()
+            ->where('id', $this->orderId)
+            ->where('user_id', auth()->id())
+            ->firstOrFail();
+
+        if ($order->status !== ShopOrderStatus::PendingPayment || ! $order->eft_reference) {
+            session()->flash('flash_error', 'Finish confirming your order first — the pay-by-card option appears once the reference is generated.');
+            return null;
+        }
+
+        if ($order->submitted_at) {
+            session()->flash('flash_error', 'This order already has a proof of payment on file. Contact the committee if you need to change payment method.');
+            return null;
+        }
+
+        $user = auth()->user();
+
+        return $this->startCardCheckout(
+            gateway: $gateway,
+            purpose: CardCheckout::PURPOSE_SHOP_ORDER,
+            payableType: ShopOrder::class,
+            payableId: $order->id,
+            reference: $order->eft_reference,
+            amountCents: (int) $order->total_cents,
+            email: (string) $user->email,
+            description: 'Shop order · '.($order->run?->title ?? 'PPRC shop'),
+        );
+    }
+
     public function render(): mixed
     {
         return view('livewire.portal.shop-checkout', [
@@ -272,7 +319,8 @@ class ShopCheckout extends Component
                 'branch_code' => (string) SiteSetting::get('payments.bank.branch_code', ''),
                 'notes' => (string) SiteSetting::get('payments.bank.notes', ''),
             ],
-            'paystackEnabled' => config('shop.paystack_enabled', false),
+            'cardEnabled' => \App\Support\Payments\CardPayments::enabled(),
+            'eftEnabled' => \App\Support\Payments\EftPayments::enabled(),
         ]);
     }
 }

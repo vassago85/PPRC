@@ -33,7 +33,7 @@ use UnitEnum;
  *  - Bank details (manual EFT)
  *  - Mailgun credentials
  *  - S3 / MinIO storage credentials
- *  - Paystack keys
+ *  - Shooting Sports partner credentials
  *
  * All values are stored via SiteSetting::put(), which automatically
  * encrypts anything flagged `is_secret`. RuntimeConfigServiceProvider
@@ -69,7 +69,7 @@ class SiteSettings extends Page
     public function mount(): void
     {
         // Only users who can manage integrations may see/edit the secret-bearing
-        // tabs (mail, storage, Paystack, Turnstile). Never decrypt those secrets
+        // tabs (mail, storage, Shooting Sports, Turnstile). Never decrypt those secrets
         // into this Livewire component's state for site-only editors, otherwise
         // the plaintext values leak into the Livewire snapshot even though the
         // tabs are hidden. See save() for the matching write-side guard.
@@ -104,6 +104,13 @@ class SiteSettings extends Page
                 'vat_number' => (string) SiteSetting::get('invoice.vat_number', ''),
                 'company_reg' => (string) SiteSetting::get('invoice.company_reg', ''),
             ],
+
+            // Member-facing EFT toggle. Defaults to the config value, which
+            // itself defaults to OFF — a fresh deploy is card-only until
+            // someone actively opts into reviewing EFT proofs.
+            'payment_methods' => [
+                'eft_enabled' => (bool) SiteSetting::get('payments.eft_enabled', config('payments.eft_enabled', false)),
+            ],
         ];
 
         if ($canManageIntegrations) {
@@ -133,12 +140,15 @@ class SiteSettings extends Page
                 'use_path_style' => (bool) SiteSetting::get('storage.s3.use_path_style', true),
             ];
 
-            // Paystack
-            $state['paystack'] = [
-                'public_key' => (string) SiteSetting::get('payments.paystack.public_key', ''),
-                'secret_key' => (string) SiteSetting::get('payments.paystack.secret_key', ''),
-                'webhook_secret' => (string) SiteSetting::get('payments.paystack.webhook_secret', ''),
-                'currency' => (string) SiteSetting::get('payments.paystack.currency', 'ZAR'),
+            // Shooting Sports partner payments. Replaces the old Paystack
+            // direct-integration tab — PPRC no longer holds Paystack keys;
+            // these four values identify the club to the partner site and
+            // verify notifications coming back.
+            $state['shootingsports'] = [
+                'base_url' => (string) SiteSetting::get('payments.shootingsports.base_url', 'https://shootingsports.co.za'),
+                'key_id' => (string) SiteSetting::get('payments.shootingsports.key_id', ''),
+                'signing_secret' => (string) SiteSetting::get('payments.shootingsports.signing_secret', ''),
+                'webhook_secret' => (string) SiteSetting::get('payments.shootingsports.webhook_secret', ''),
             ];
 
             // Turnstile (anti-bot)
@@ -171,7 +181,7 @@ class SiteSettings extends Page
     {
         return str_starts_with($key, 'mail.')
             || str_starts_with($key, 'storage.')
-            || str_starts_with($key, 'payments.paystack.')
+            || str_starts_with($key, 'payments.shootingsports.')
             || str_starts_with($key, 'security.turnstile.');
     }
 
@@ -246,8 +256,19 @@ class SiteSettings extends Page
                         Tab::make('Bank (EFT)')
                             ->icon(Heroicon::OutlinedBanknotes)
                             ->schema([
+                                Section::make('Accept EFT from members')
+                                    ->description('Turn this OFF to hide EFT instructions, bank details and the proof-of-payment upload from every member-facing payment screen (dashboard, membership, match registrations, shop checkout). Members see only the Pay-by-card button. Admin paths in Filament are unaffected — you can still record a one-off EFT for a cheque or cash walk-in.')
+                                    ->schema([
+                                        Toggle::make('payment_methods.eft_enabled')
+                                            ->label('Accept EFT (proof-of-payment uploads) from members')
+                                            ->helperText('Recommended OFF unless someone is actively watching the inbox for POPs. If card is also disabled, members see a "contact the club" fallback.')
+                                            ->default(false)
+                                            ->onIcon(Heroicon::OutlinedCheck)
+                                            ->offIcon(Heroicon::OutlinedXMark),
+                                    ]),
+
                                 Section::make('Club bank account')
-                                    ->description('Shown to members on the EFT payment screen. Editable by roles with payment settings access (e.g. treasurer, chair, vice chair). Leave blank while testing; fill before members rely on EFT instructions.')
+                                    ->description('Shown to members on the EFT payment screen (only while EFT is accepted above). Also printed on invoices and used by the treasurer tools regardless of the toggle above.')
                                     ->columns(2)
                                     ->schema([
                                         TextInput::make('bank.account_name')
@@ -432,41 +453,41 @@ class SiteSettings extends Page
                                     ]),
                             ]),
 
-                        Tab::make('Payments (Paystack)')
+                        Tab::make('Payments (Shooting Sports)')
                             ->icon(Heroicon::OutlinedCreditCard)
                             ->visible($canManageIntegrations)
                             ->schema([
-                                Section::make('Paystack API keys')
-                                    ->description('Obtain live keys from Paystack → Settings → API Keys & Webhooks.')
+                                Section::make('Partner credentials')
+                                    ->description('Card payments route through the Shooting Sports pay page. Register PPRC as a partner site in the Shooting Sports admin and paste the three issued values here. Until all four fields are set, card buttons stay hidden and only EFT is offered.')
                                     ->columns(2)
                                     ->schema([
-                                        TextInput::make('paystack.public_key')
-                                            ->label('Public key')
-                                            ->placeholder('pk_live_...')
+                                        TextInput::make('shootingsports.base_url')
+                                            ->label('Base URL')
+                                            ->url()
+                                            ->default('https://shootingsports.co.za')
+                                            ->placeholder('https://shootingsports.co.za')
+                                            ->helperText('Where PPRC sends partner-API requests and where members are redirected to pay.')
+                                            ->columnSpanFull()
+                                            ->maxLength(255),
+                                        TextInput::make('shootingsports.key_id')
+                                            ->label('Partner key ID')
+                                            ->placeholder('ssp_key_...')
+                                            ->helperText('Public identifier for this club on Shooting Sports.')
+                                            ->columnSpanFull()
                                             ->maxLength(120),
-                                        Select::make('paystack.currency')
-                                            ->label('Currency')
-                                            ->options([
-                                                'ZAR' => 'South African Rand (ZAR)',
-                                                'NGN' => 'Nigerian Naira (NGN)',
-                                                'GHS' => 'Ghanaian Cedi (GHS)',
-                                                'KES' => 'Kenyan Shilling (KES)',
-                                                'USD' => 'US Dollar (USD)',
-                                            ])
-                                            ->default('ZAR'),
-                                        TextInput::make('paystack.secret_key')
-                                            ->label('Secret key')
+                                        TextInput::make('shootingsports.signing_secret')
+                                            ->label('Signing secret')
                                             ->password()
                                             ->revealable()
                                             ->dehydrated(fn ($state) => filled($state))
-                                            ->helperText('Leave blank to keep the current value.')
+                                            ->helperText('Used to sign outbound requests to Shooting Sports. Shown once when the partner site is created — paste it here. Leave blank to keep the current value.')
                                             ->columnSpanFull(),
-                                        TextInput::make('paystack.webhook_secret')
-                                            ->label('Webhook secret (optional)')
+                                        TextInput::make('shootingsports.webhook_secret')
+                                            ->label('Webhook secret')
                                             ->password()
                                             ->revealable()
                                             ->dehydrated(fn ($state) => filled($state))
-                                            ->helperText('Used to verify Paystack webhook signatures. Leave blank to keep the current value.')
+                                            ->helperText('Used to verify signed notifications coming back from Shooting Sports to /webhooks/shootingsports. Leave blank to keep the current value.')
                                             ->columnSpanFull(),
                                     ]),
                             ]),
@@ -667,6 +688,9 @@ class SiteSettings extends Page
             ['bank.reference_format', 'payments.bank.reference_format', 'payments', 'Reference format',  false, false],
             ['bank.notes',            'payments.bank.notes',            'payments', 'Bank notes',        false, false],
 
+            // --- Member-facing EFT toggle ------------------------------------
+            ['payment_methods.eft_enabled', 'payments.eft_enabled', 'payments', 'Accept EFT from members', false, false],
+
             // --- Email delivery ---------------------------------------------
             ['mail.transport',        'mail.transport',          'mail', 'Mail transport',   false, false],
             ['mail.from_address',     'mail.from.address',       'mail', 'From address',     false, false],
@@ -689,11 +713,11 @@ class SiteSettings extends Page
             ['storage.access_key',     'storage.s3.access_key',      'storage', 'S3 access key',     true,  true],
             ['storage.secret_key',     'storage.s3.secret_key',      'storage', 'S3 secret key',     true,  true],
 
-            // --- Paystack ----------------------------------------------------
-            ['paystack.public_key',     'payments.paystack.public_key',     'payments', 'Paystack public key',     false, false],
-            ['paystack.currency',       'payments.paystack.currency',       'payments', 'Paystack currency',       false, false],
-            ['paystack.secret_key',     'payments.paystack.secret_key',     'payments', 'Paystack secret key',     true,  true],
-            ['paystack.webhook_secret', 'payments.paystack.webhook_secret', 'payments', 'Paystack webhook secret', true,  true],
+            // --- Shooting Sports (partner card payments) ---------------------
+            ['shootingsports.base_url',        'payments.shootingsports.base_url',        'payments', 'Shooting Sports base URL',        false, false],
+            ['shootingsports.key_id',          'payments.shootingsports.key_id',          'payments', 'Shooting Sports partner key ID',  false, false],
+            ['shootingsports.signing_secret',  'payments.shootingsports.signing_secret',  'payments', 'Shooting Sports signing secret',  true,  true],
+            ['shootingsports.webhook_secret',  'payments.shootingsports.webhook_secret',  'payments', 'Shooting Sports webhook secret',  true,  true],
 
             // --- Security (Turnstile) ----------------------------------------
             ['turnstile.site_key',   'security.turnstile.site_key',   'security', 'Turnstile site key',   false, false],

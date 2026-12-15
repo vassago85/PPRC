@@ -18,7 +18,9 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
 
         $middleware->validateCsrfTokens(except: [
-            'webhooks/paystack',
+            // Signed by Shooting Sports with the shared webhook_secret; HMAC
+            // verification happens in the controller.
+            'webhooks/shootingsports',
         ]);
 
         $middleware->trustProxies(

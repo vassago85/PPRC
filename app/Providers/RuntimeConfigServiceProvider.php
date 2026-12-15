@@ -35,7 +35,8 @@ class RuntimeConfigServiceProvider extends ServiceProvider
         try {
             $this->applyMailConfig();
             $this->applyStorageConfig();
-            $this->applyPaystackConfig();
+            $this->applyShootingSportsConfig();
+            $this->applyEftConfig();
             $this->applyContactConfig();
             $this->applyTurnstileConfig();
         } catch (Throwable) {
@@ -165,29 +166,53 @@ class RuntimeConfigServiceProvider extends ServiceProvider
         config(['filesystems.disks.s3' => $disk]);
     }
 
-    protected function applyPaystackConfig(): void
+    /**
+     * PPRC no longer talks to Paystack directly. Every card payment is started
+     * from the Shooting Sports pay page and settled via a signed notification
+     * back to /webhooks/shootingsports. These four values identify this club
+     * to Shooting Sports (key_id + signing_secret on outbound requests) and
+     * verify notifications coming back (webhook_secret). Base URL is where
+     * the partner API lives. All four are editable in Site Settings →
+     * Payments (Shooting Sports) with `.env` as a fallback.
+     */
+    protected function applyShootingSportsConfig(): void
     {
-        $public = SiteSetting::get('payments.paystack.public_key');
-        $secret = SiteSetting::get('payments.paystack.secret_key');
-        $webhook = SiteSetting::get('payments.paystack.webhook_secret');
-        $currency = SiteSetting::get('payments.paystack.currency');
+        $baseUrl = SiteSetting::get('payments.shootingsports.base_url');
+        $keyId = SiteSetting::get('payments.shootingsports.key_id');
+        $signingSecret = SiteSetting::get('payments.shootingsports.signing_secret');
+        $webhookSecret = SiteSetting::get('payments.shootingsports.webhook_secret');
 
-        $paystack = config('services.paystack', []);
+        $ss = config('services.shootingsports', []);
 
-        if (filled($public)) {
-            $paystack['public_key'] = $public;
+        if (filled($baseUrl)) {
+            $ss['base_url'] = $baseUrl;
         }
-        if (filled($secret)) {
-            $paystack['secret_key'] = $secret;
+        if (filled($keyId)) {
+            $ss['key_id'] = $keyId;
         }
-        if (filled($webhook)) {
-            $paystack['webhook_secret'] = $webhook;
+        if (filled($signingSecret)) {
+            $ss['signing_secret'] = $signingSecret;
         }
-        if (filled($currency)) {
-            $paystack['currency'] = $currency;
+        if (filled($webhookSecret)) {
+            $ss['webhook_secret'] = $webhookSecret;
         }
 
-        config(['services.paystack' => $paystack]);
+        config(['services.shootingsports' => $ss]);
+    }
+
+    /**
+     * Member-facing EFT / proof-of-payment is controlled by a single boolean
+     * stored in site_settings as `payments.eft_enabled`. When unset we fall
+     * back to the config() default, which itself defaults to OFF — a
+     * freshly-deployed club is card-only until someone opts back in.
+     */
+    protected function applyEftConfig(): void
+    {
+        $eftEnabled = SiteSetting::get('payments.eft_enabled');
+
+        if ($eftEnabled !== null) {
+            config(['payments.eft_enabled' => (bool) $eftEnabled]);
+        }
     }
 
     protected function applyContactConfig(): void

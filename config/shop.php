@@ -2,9 +2,11 @@
 
 return [
     /*
-    | When true, the portal shop checkout may offer Paystack card payment.
-    | Requires a completed Paystack initialize + webhook flow for shop orders.
-    | Until then, keep false and use manual EFT + proof upload only.
+    | Legacy flag kept for backwards compatibility. Since 2026-12-15 card
+    | payments on PPRC go through Shooting Sports and are enabled whenever
+    | the four services.shootingsports.* values are all set in Site Settings
+    | — see App\Support\Payments\CardPayments::enabled() for the real check.
+    | The shop's "Pay by card" button uses that helper, not this flag.
     */
-    'paystack_enabled' => (bool) env('SHOP_PAYSTACK_ENABLED', false),
+    'paystack_enabled' => false,
 ];

@@ -114,7 +114,7 @@
                 </div>
             @endif
 
-            @if ($o->status === \App\Enums\ShopOrderStatus::PendingPayment && $o->eft_reference)
+            @if ($eftEnabled && $o->status === \App\Enums\ShopOrderStatus::PendingPayment && $o->eft_reference)
                 <section class="rounded-lg border border-slate-200 bg-slate-50 p-6 text-sm space-y-3">
                     <h2 class="text-lg font-medium text-slate-900">Payment (EFT)</h2>
                     <p class="text-slate-700">Reference: <span class="font-mono font-semibold">{{ $o->eft_reference }}</span></p>
@@ -165,8 +165,28 @@
                 </section>
             @endif
 
-            @if ($paystackEnabled)
-                <p class="text-xs text-slate-500">Card payment via Paystack will be available here once enabled by the site administrator.</p>
+            @if ($cardEnabled && $o->status === \App\Enums\ShopOrderStatus::PendingPayment && $o->eft_reference && ! $o->submitted_at)
+                <section class="mt-4 rounded-lg border border-emerald-600/40 bg-emerald-500/5 p-6" data-testid="shop-pay-by-card">
+                    <h2 class="text-lg font-medium text-slate-900">
+                        {{ $eftEnabled ? 'Prefer to pay by card?' : 'Pay by card' }}
+                    </h2>
+                    <p class="mt-2 text-sm text-slate-700">
+                        Amount due: <strong>R {{ number_format($o->total_cents / 100, 2) }}</strong>
+                    </p>
+                    <p class="mt-1 text-xs text-slate-600">You'll jump to the Shooting Sports pay page to enter your card, then come straight back here. The money lands in the PPRC account the same way an EFT would.</p>
+                    <button type="button" wire:click="payByCard" wire:loading.attr="disabled" wire:target="payByCard"
+                            class="mt-3 inline-flex items-center gap-2 rounded-md bg-emerald-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-60">
+                        <span wire:loading.remove wire:target="payByCard">Pay by card on Shooting Sports →</span>
+                        <span wire:loading wire:target="payByCard" class="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white"></span>
+                    </button>
+                </section>
+            @endif
+
+            @if (! $eftEnabled && ! $cardEnabled && $o->status === \App\Enums\ShopOrderStatus::PendingPayment && $o->eft_reference)
+                <section class="mt-4 rounded-lg border border-amber-500/40 bg-amber-500/10 p-6 text-sm">
+                    <h2 class="text-lg font-medium text-slate-900">Payment is temporarily unavailable</h2>
+                    <p class="mt-2 text-slate-700">Please contact the club to arrange payment for this order.</p>
+                </section>
             @endif
         @endif
     @endif

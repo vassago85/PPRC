@@ -1,0 +1,876 @@
+<?php
+
+use App\Enums\CardCheckoutStatus;
+use App\Enums\EventRegistrationStatus;
+use App\Enums\MatchPaymentMethod;
+use App\Enums\MembershipStatus;
+use App\Enums\PaymentProvider;
+use App\Enums\PaymentStatus;
+use App\Enums\ShopOrderStatus;
+use App\Livewire\Portal\Dashboard;
+use App\Livewire\Portal\MyRegistrations;
+use App\Livewire\Portal\ShopCheckout;
+use App\Models\CardCheckout;
+use App\Models\Event;
+use App\Models\EventRegistration;
+use App\Models\Member;
+use App\Models\Membership;
+use App\Models\MembershipPayment;
+use App\Models\MembershipType;
+use App\Models\ShopOrder;
+use App\Models\ShopRun;
+use App\Models\User;
+use App\Services\Payments\CardPaymentSettler;
+use App\Services\Payments\ShootingSports\CardPaymentsUnavailable;
+use App\Services\Payments\ShootingSports\ShootingSportsGateway;
+use App\Services\Payments\SettleResult;
+use Carbon\CarbonImmutable;
+use Illuminate\Http\Client\RequestException;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
+use Livewire\Livewire;
+
+/*
+ * Covers the PPRC side of the Shooting Sports partner-checkout flow — the
+ * gateway HTTP contract, the Pay-by-card buttons, the signed webhook
+ * receiver, the three-purpose settler, the return page, and the hourly
+ * reconcile command. Shooting Sports itself is faked via Http::fake() per
+ * the spec's §Testing section.
+ */
+
+// ---------------------------------------------------------------------------
+// Fixtures / helpers
+// ---------------------------------------------------------------------------
+
+function cfgShootingSports(): void
+{
+    config([
+        'services.shootingsports.base_url' => 'https://shootingsports.test',
+        'services.shootingsports.key_id' => 'pprc-test-key',
+        'services.shootingsports.signing_secret' => 'pprc-signing-secret',
+        'services.shootingsports.webhook_secret' => 'pprc-webhook-secret',
+    ]);
+}
+
+function cfgShootingSportsOff(): void
+{
+    config([
+        'services.shootingsports.base_url' => null,
+        'services.shootingsports.key_id' => null,
+        'services.shootingsports.signing_secret' => null,
+        'services.shootingsports.webhook_secret' => null,
+    ]);
+}
+
+function pendingMembershipPayment(Member $member, int $amountCents = 95000, ?string $reference = null): MembershipPayment
+{
+    $type = MembershipType::factory()->create([
+        'slug' => 'card-test-'.Str::random(6),
+        'price_cents' => $amountCents,
+        'duration_months' => 12,
+        'is_active' => true,
+        'is_sub_membership' => false,
+        'show_on_registration' => true,
+    ]);
+
+    $membership = Membership::create([
+        'member_id' => $member->id,
+        'membership_type_id' => $type->id,
+        'period_start' => now()->toDateString(),
+        'period_end' => now()->addMonths(12)->toDateString(),
+        'status' => MembershipStatus::PendingPayment,
+        'price_cents_snapshot' => $amountCents,
+        'membership_type_slug_snapshot' => $type->slug,
+        'membership_type_name_snapshot' => $type->name,
+    ]);
+
+    return MembershipPayment::create([
+        'membership_id' => $membership->id,
+        'provider' => PaymentProvider::ManualEft,
+        'status' => PaymentStatus::Pending,
+        'amount_cents' => $amountCents,
+        'currency' => 'ZAR',
+        'reference' => $reference ?? ('PPRC-TEST-'.Str::random(6)),
+    ]);
+}
+
+// ---------------------------------------------------------------------------
+// Gateway (HTTP contract)
+// ---------------------------------------------------------------------------
+
+it('signs createCheckout requests and parses the pay_url back', function () {
+    cfgShootingSports();
+
+    Http::fake([
+        'shootingsports.test/api/partner/v1/checkouts' => Http::response([
+            'reference' => 'PPRC-TEST-1',
+            'status' => 'pending',
+            'pay_url' => 'https://shootingsports.test/pay/token123',
+        ], 201),
+    ]);
+
+    $response = app(ShootingSportsGateway::class)->createCheckout(
+        new App\Services\Payments\ShootingSports\CardCheckoutRequest(
+            reference: 'PPRC-TEST-1',
+            purpose: 'membership',
+            amountCents: 95000,
+            email: 'member@example.test',
+            description: 'PPRC membership',
+            returnUrl: 'https://pprc.test/payments/card/return?reference=PPRC-TEST-1',
+        ),
+    );
+
+    expect($response->payUrl)->toBe('https://shootingsports.test/pay/token123');
+
+    Http::assertSent(function ($request) {
+        expect($request->hasHeader('X-Partner-Key', 'pprc-test-key'))->toBeTrue();
+        expect($request->hasHeader('X-Partner-Timestamp'))->toBeTrue();
+        expect($request->hasHeader('X-Partner-Signature'))->toBeTrue();
+
+        $timestamp = $request->header('X-Partner-Timestamp')[0];
+        $signature = $request->header('X-Partner-Signature')[0];
+        $body = $request->body();
+        $expected = hash_hmac('sha256', $timestamp.'.'.$body, 'pprc-signing-secret');
+
+        return hash_equals($expected, $signature);
+    });
+});
+
+it('throws CardPaymentsUnavailable when the gateway is not configured', function () {
+    cfgShootingSportsOff();
+
+    app(ShootingSportsGateway::class)->createCheckout(
+        new App\Services\Payments\ShootingSports\CardCheckoutRequest(
+            reference: 'PPRC-TEST-X',
+            purpose: 'membership',
+            amountCents: 100,
+            email: 'a@b.test',
+            description: 'x',
+            returnUrl: 'https://pprc.test/x',
+        ),
+    );
+})->throws(CardPaymentsUnavailable::class);
+
+it('surfaces payee_not_ready as CardPaymentsUnavailable', function () {
+    cfgShootingSports();
+
+    Http::fake([
+        'shootingsports.test/api/partner/v1/checkouts' => Http::response([
+            'error' => 'payee_not_ready',
+        ], 422),
+    ]);
+
+    app(ShootingSportsGateway::class)->createCheckout(
+        new App\Services\Payments\ShootingSports\CardCheckoutRequest(
+            reference: 'PPRC-TEST-2',
+            purpose: 'membership',
+            amountCents: 95000,
+            email: 'member@example.test',
+            description: 'PPRC membership',
+            returnUrl: 'https://pprc.test/x',
+        ),
+    );
+})->throws(CardPaymentsUnavailable::class, 'payee is not configured');
+
+it('returns null from fetchCheckout when SS has no record of the reference', function () {
+    cfgShootingSports();
+
+    Http::fake([
+        'shootingsports.test/api/partner/v1/checkouts/*' => Http::response(['error' => 'not_found'], 404),
+    ]);
+
+    expect(app(ShootingSportsGateway::class)->fetchCheckout('unknown-ref'))->toBeNull();
+});
+
+// ---------------------------------------------------------------------------
+// Pay-by-card buttons start a checkout (or hide when not configured)
+// ---------------------------------------------------------------------------
+
+it('creates a card_checkouts row and redirects to the pay URL from the dashboard', function () {
+    cfgShootingSports();
+
+    [$user, $member] = pprcUserWithMember();
+    $payment = pendingMembershipPayment($member);
+    $this->actingAs($user);
+
+    Http::fake([
+        'shootingsports.test/api/partner/v1/checkouts' => Http::response([
+            'reference' => $payment->reference,
+            'status' => 'pending',
+            'pay_url' => 'https://shootingsports.test/pay/token-abc',
+        ], 201),
+    ]);
+
+    Livewire::test(Dashboard::class)
+        ->call('payByCardMembership')
+        ->assertRedirect('https://shootingsports.test/pay/token-abc');
+
+    expect(CardCheckout::query()->count())->toBe(1);
+
+    $row = CardCheckout::query()->first();
+    expect($row->reference)->toBe($payment->reference);
+    expect($row->payable_type)->toBe(MembershipPayment::class);
+    expect($row->payable_id)->toBe($payment->id);
+    expect($row->amount_cents)->toBe($payment->amount_cents);
+    expect($row->status)->toBe(CardCheckoutStatus::Pending);
+    expect($row->created_by_user_id)->toBe($user->id);
+});
+
+it('reuses the same pay URL when the member clicks Pay by card twice', function () {
+    cfgShootingSports();
+
+    [$user, $member] = pprcUserWithMember();
+    $payment = pendingMembershipPayment($member);
+    $this->actingAs($user);
+
+    Http::fake([
+        'shootingsports.test/api/partner/v1/checkouts' => Http::response([
+            'reference' => $payment->reference,
+            'status' => 'pending',
+            'pay_url' => 'https://shootingsports.test/pay/first-token',
+        ], 201),
+    ]);
+
+    Livewire::test(Dashboard::class)->call('payByCardMembership');
+
+    // Second click should NOT hit the gateway again — it should reuse the
+    // existing pending checkout's pay URL.
+    Http::fake([
+        'shootingsports.test/*' => Http::response(['error' => 'should not be called'], 500),
+    ]);
+
+    Livewire::test(Dashboard::class)
+        ->call('payByCardMembership')
+        ->assertRedirect('https://shootingsports.test/pay/first-token');
+
+    expect(CardCheckout::query()->count())->toBe(1);
+});
+
+it('does not create a card_checkouts row when the gateway is unavailable (fallback-to-EFT)', function () {
+    cfgShootingSports();
+
+    [$user, $member] = pprcUserWithMember();
+    pendingMembershipPayment($member);
+    $this->actingAs($user);
+
+    Http::fake([
+        'shootingsports.test/*' => Http::response(['error' => 'payee_not_ready'], 422),
+    ]);
+
+    // Core contract: no redirect (member stays on the dashboard) and no
+    // card_checkouts row created, so the EFT instructions remain the
+    // fallback. The flash copy itself is covered by rendering the view.
+    Livewire::test(Dashboard::class)
+        ->call('payByCardMembership')
+        ->assertNoRedirect();
+
+    expect(CardCheckout::query()->count())->toBe(0);
+});
+
+it('hides the Pay by card button on the dashboard when the gateway is not configured', function () {
+    cfgShootingSportsOff();
+
+    [$user, $member] = pprcUserWithMember();
+    pendingMembershipPayment($member);
+    $this->actingAs($user);
+
+    Livewire::test(Dashboard::class)
+        ->assertDontSee('Pay by card on Shooting Sports');
+});
+
+it('shows the Pay by card button on the dashboard when the gateway is configured', function () {
+    cfgShootingSports();
+
+    [$user, $member] = pprcUserWithMember();
+    pendingMembershipPayment($member);
+    $this->actingAs($user);
+
+    Livewire::test(Dashboard::class)
+        ->assertSee('Pay by card on Shooting Sports');
+});
+
+// ---------------------------------------------------------------------------
+// Webhook signature verification + idempotency
+// ---------------------------------------------------------------------------
+
+function signedWebhookPayload(array $body, string $secret, ?int $ts = null): array
+{
+    $json = json_encode($body, JSON_THROW_ON_ERROR);
+    $ts ??= time();
+    $sig = hash_hmac('sha256', $ts.'.'.$json, $secret);
+
+    return [
+        'headers' => [
+            'X-SS-Timestamp' => (string) $ts,
+            'X-SS-Signature' => $sig,
+            'Content-Type' => 'application/json',
+            'Accept' => 'application/json',
+        ],
+        'body' => $json,
+    ];
+}
+
+it('rejects a webhook with a wrong signature', function () {
+    cfgShootingSports();
+
+    $payload = signedWebhookPayload([
+        'event' => 'checkout.paid',
+        'reference' => 'PPRC-X',
+        'amount_cents' => 100,
+    ], 'wrong-secret');
+
+    $this->call(
+        'POST',
+        '/webhooks/shootingsports',
+        server: collect($payload['headers'])->mapWithKeys(fn ($v, $k) => ['HTTP_'.str_replace('-', '_', strtoupper($k)) => $v])->all(),
+        content: $payload['body'],
+    )->assertUnauthorized();
+});
+
+it('rejects a webhook with a stale timestamp', function () {
+    cfgShootingSports();
+
+    $payload = signedWebhookPayload([
+        'event' => 'checkout.paid',
+        'reference' => 'PPRC-X',
+        'amount_cents' => 100,
+    ], 'pprc-webhook-secret', ts: time() - 3600);
+
+    $this->call(
+        'POST',
+        '/webhooks/shootingsports',
+        server: collect($payload['headers'])->mapWithKeys(fn ($v, $k) => ['HTTP_'.str_replace('-', '_', strtoupper($k)) => $v])->all(),
+        content: $payload['body'],
+    )->assertUnauthorized();
+});
+
+it('acknowledges but does not settle a webhook for an unknown reference', function () {
+    cfgShootingSports();
+
+    $payload = signedWebhookPayload([
+        'event' => 'checkout.paid',
+        'reference' => 'PPRC-UNKNOWN',
+        'amount_cents' => 100,
+        'paystack_reference' => 'ssp_abc',
+        'paid_at' => now()->toIso8601String(),
+    ], 'pprc-webhook-secret');
+
+    $this->call(
+        'POST',
+        '/webhooks/shootingsports',
+        server: collect($payload['headers'])->mapWithKeys(fn ($v, $k) => ['HTTP_'.str_replace('-', '_', strtoupper($k)) => $v])->all(),
+        content: $payload['body'],
+    )->assertOk();
+});
+
+it('settles a membership payment via the webhook and is idempotent on replay', function () {
+    cfgShootingSports();
+
+    [$user, $member] = pprcUserWithMember();
+    $payment = pendingMembershipPayment($member, amountCents: 95000);
+
+    $checkout = CardCheckout::create([
+        'payable_type' => MembershipPayment::class,
+        'payable_id' => $payment->id,
+        'purpose' => CardCheckout::PURPOSE_MEMBERSHIP,
+        'reference' => $payment->reference,
+        'amount_cents' => 95000,
+        'pay_url' => 'https://shootingsports.test/pay/t',
+        'status' => CardCheckoutStatus::Pending,
+        'created_by_user_id' => $user->id,
+    ]);
+
+    $payload = signedWebhookPayload([
+        'event' => 'checkout.paid',
+        'reference' => $payment->reference,
+        'paystack_reference' => 'ssp_card_1',
+        'amount_cents' => 95000,
+        'currency' => 'ZAR',
+        'paid_at' => now()->toIso8601String(),
+    ], 'pprc-webhook-secret');
+
+    $send = fn () => $this->call(
+        'POST',
+        '/webhooks/shootingsports',
+        server: collect($payload['headers'])->mapWithKeys(fn ($v, $k) => ['HTTP_'.str_replace('-', '_', strtoupper($k)) => $v])->all(),
+        content: $payload['body'],
+    );
+
+    $send()->assertOk();
+
+    $checkout->refresh();
+    $payment->refresh();
+    expect($checkout->status)->toBe(CardCheckoutStatus::Paid);
+    expect($checkout->paystack_reference)->toBe('ssp_card_1');
+    expect($checkout->settled_at)->not->toBeNull();
+    expect($payment->status)->toBe(PaymentStatus::Confirmed);
+    expect($payment->provider)->toBe(PaymentProvider::Paystack);
+    expect($payment->paystack_reference)->toBe('ssp_card_1');
+    expect($payment->membership->fresh()->status)->toBe(MembershipStatus::Active);
+
+    // Replay: the second call must not create a duplicate payment, must not
+    // move settled_at, and must still 200.
+    $settledAt = $checkout->settled_at;
+    $send()->assertOk();
+    $checkout->refresh();
+    expect($checkout->settled_at->toIso8601String())->toBe($settledAt->toIso8601String());
+});
+
+// ---------------------------------------------------------------------------
+// CardPaymentSettler: all three purposes + mismatch + already-settled
+// ---------------------------------------------------------------------------
+
+it('settles a match-entry card payment with Card method and confirmation email', function () {
+    [$user, $member] = pprcUserWithMember();
+
+    $format = \App\Models\MatchFormat::create([
+        'slug' => 'card-test-fmt-'.Str::random(5),
+        'name' => 'Card Test Format',
+        'short_name' => 'CTF',
+        'is_active' => true,
+        'sort_order' => 1,
+    ]);
+    $event = Event::create([
+        'match_format_id' => $format->id,
+        'slug' => 'card-test-match-'.Str::random(6),
+        'title' => 'Card test match',
+        'start_date' => now()->addWeek()->toDateString(),
+        'price_cents' => 20000,
+        'currency' => 'ZAR',
+    ]);
+    $reg = EventRegistration::create([
+        'event_id' => $event->id,
+        'member_id' => $member->id,
+        'status' => EventRegistrationStatus::Registered,
+        'fee_cents' => 20000,
+    ]);
+
+    $checkout = CardCheckout::create([
+        'payable_type' => EventRegistration::class,
+        'payable_id' => $reg->id,
+        'purpose' => CardCheckout::PURPOSE_MATCH_ENTRY,
+        'reference' => $reg->paymentReference(),
+        'amount_cents' => 20000,
+        'pay_url' => 'https://shootingsports.test/pay/tm',
+        'status' => CardCheckoutStatus::Pending,
+    ]);
+
+    $result = app(CardPaymentSettler::class)->settle(
+        $checkout,
+        amountCents: 20000,
+        paystackReference: 'ssp_match_1',
+        paidAt: CarbonImmutable::now(),
+    );
+
+    expect($result)->toBe(SettleResult::Settled);
+    $reg->refresh();
+    expect($reg->paid_at)->not->toBeNull();
+    expect($reg->payment_method)->toBe(MatchPaymentMethod::Card);
+    expect($reg->status)->toBe(EventRegistrationStatus::Confirmed);
+});
+
+it('settles a shop order card payment and marks it Paid', function () {
+    [$user, $member] = pprcUserWithMember();
+
+    $run = ShopRun::create([
+        'title' => 'Card test run',
+        'slug' => 'card-test-run-'.Str::random(6),
+        'status' => \App\Enums\ShopRunStatus::Open,
+        'preview_visible' => true,
+        'orders_open_at' => now()->subDay(),
+        'orders_close_at' => now()->addDay(),
+    ]);
+    $order = ShopOrder::create([
+        'shop_run_id' => $run->id,
+        'user_id' => $user->id,
+        'status' => ShopOrderStatus::PendingPayment,
+        'subtotal_cents' => 50000,
+        'total_cents' => 50000,
+        'currency' => 'ZAR',
+        'eft_reference' => 'PPRC-SHOP-1',
+    ]);
+
+    $checkout = CardCheckout::create([
+        'payable_type' => ShopOrder::class,
+        'payable_id' => $order->id,
+        'purpose' => CardCheckout::PURPOSE_SHOP_ORDER,
+        'reference' => $order->eft_reference,
+        'amount_cents' => 50000,
+        'pay_url' => 'https://shootingsports.test/pay/ts',
+        'status' => CardCheckoutStatus::Pending,
+    ]);
+
+    $result = app(CardPaymentSettler::class)->settle(
+        $checkout,
+        amountCents: 50000,
+        paystackReference: 'ssp_shop_1',
+        paidAt: CarbonImmutable::now(),
+    );
+
+    expect($result)->toBe(SettleResult::Settled);
+    $order->refresh();
+    expect($order->status)->toBe(ShopOrderStatus::Paid);
+    expect($order->paystack_reference)->toBe('ssp_shop_1');
+    expect($order->payment_provider)->toBe(PaymentProvider::Paystack);
+});
+
+it('flags a mismatched amount and does not settle the payable', function () {
+    [$user, $member] = pprcUserWithMember();
+    $payment = pendingMembershipPayment($member, amountCents: 95000);
+
+    $checkout = CardCheckout::create([
+        'payable_type' => MembershipPayment::class,
+        'payable_id' => $payment->id,
+        'purpose' => CardCheckout::PURPOSE_MEMBERSHIP,
+        'reference' => $payment->reference,
+        'amount_cents' => 95000,
+        'pay_url' => 'https://shootingsports.test/pay/tm',
+        'status' => CardCheckoutStatus::Pending,
+    ]);
+
+    $result = app(CardPaymentSettler::class)->settle(
+        $checkout,
+        amountCents: 50000, // short-paid
+        paystackReference: 'ssp_mismatch',
+        paidAt: CarbonImmutable::now(),
+    );
+
+    expect($result)->toBe(SettleResult::Mismatch);
+    $checkout->refresh();
+    expect($checkout->status)->toBe(CardCheckoutStatus::Mismatch);
+    expect($checkout->settled_at)->toBeNull(); // not settled
+    expect($payment->fresh()->status)->toBe(PaymentStatus::Pending); // untouched
+});
+
+it('returns AlreadySettled on a double-call for the same checkout', function () {
+    [$user, $member] = pprcUserWithMember();
+    $payment = pendingMembershipPayment($member, amountCents: 95000);
+
+    $checkout = CardCheckout::create([
+        'payable_type' => MembershipPayment::class,
+        'payable_id' => $payment->id,
+        'purpose' => CardCheckout::PURPOSE_MEMBERSHIP,
+        'reference' => $payment->reference,
+        'amount_cents' => 95000,
+        'pay_url' => 'https://shootingsports.test/pay/tm',
+        'status' => CardCheckoutStatus::Pending,
+    ]);
+
+    $settler = app(CardPaymentSettler::class);
+
+    expect($settler->settle($checkout, 95000, 'ssp_a', CarbonImmutable::now()))->toBe(SettleResult::Settled);
+    expect($settler->settle($checkout->fresh(), 95000, 'ssp_a', CarbonImmutable::now()))->toBe(SettleResult::AlreadySettled);
+});
+
+it('records the deposit when the membership was already active (paid-after-admin-activated)', function () {
+    [$user, $member] = pprcUserWithMember();
+    $payment = pendingMembershipPayment($member, amountCents: 95000);
+
+    // Simulate an admin having manually flipped the membership to Active
+    // (and the payment to Confirmed) before the card payment arrives.
+    $payment->membership->update(['status' => MembershipStatus::Active, 'approved_at' => now()]);
+    $payment->update(['status' => PaymentStatus::Confirmed, 'confirmed_at' => now()->subHour()]);
+
+    $checkout = CardCheckout::create([
+        'payable_type' => MembershipPayment::class,
+        'payable_id' => $payment->id,
+        'purpose' => CardCheckout::PURPOSE_MEMBERSHIP,
+        'reference' => $payment->reference,
+        'amount_cents' => 95000,
+        'pay_url' => 'https://shootingsports.test/pay/t',
+        'status' => CardCheckoutStatus::Pending,
+    ]);
+
+    app(CardPaymentSettler::class)->settle(
+        $checkout,
+        amountCents: 95000,
+        paystackReference: 'ssp_late',
+        paidAt: CarbonImmutable::now(),
+    );
+
+    $payment->refresh();
+    // Deposit is now recorded against Paystack with the SS reference, so
+    // the treasurer can match it on the bank-statement reconcile desk.
+    expect($payment->provider)->toBe(PaymentProvider::Paystack);
+    expect($payment->paystack_reference)->toBe('ssp_late');
+});
+
+// ---------------------------------------------------------------------------
+// Return page: instant-confirm when SS already marked paid, graceful pending
+// ---------------------------------------------------------------------------
+
+it('settles instantly on the return page when Shooting Sports already marked paid', function () {
+    cfgShootingSports();
+
+    [$user, $member] = pprcUserWithMember();
+    $payment = pendingMembershipPayment($member, amountCents: 95000);
+
+    $checkout = CardCheckout::create([
+        'payable_type' => MembershipPayment::class,
+        'payable_id' => $payment->id,
+        'purpose' => CardCheckout::PURPOSE_MEMBERSHIP,
+        'reference' => $payment->reference,
+        'amount_cents' => 95000,
+        'pay_url' => 'https://shootingsports.test/pay/t',
+        'status' => CardCheckoutStatus::Pending,
+        'created_by_user_id' => $user->id,
+    ]);
+
+    Http::fake([
+        'shootingsports.test/api/partner/v1/checkouts/*' => Http::response([
+            'reference' => $payment->reference,
+            'paystack_reference' => 'ssp_return_1',
+            'status' => 'paid',
+            'amount_cents' => 95000,
+            'currency' => 'ZAR',
+            'paid_at' => now()->toIso8601String(),
+            'channel' => 'card',
+        ], 200),
+    ]);
+
+    $this->actingAs($user)
+        ->get(route('payments.card.return', ['reference' => $payment->reference]))
+        ->assertOk()
+        ->assertSee('Payment received');
+
+    expect($checkout->fresh()->status)->toBe(CardCheckoutStatus::Paid);
+    expect($payment->fresh()->status)->toBe(PaymentStatus::Confirmed);
+});
+
+it('shows the still-confirming state when Shooting Sports is still pending', function () {
+    cfgShootingSports();
+
+    [$user, $member] = pprcUserWithMember();
+    $payment = pendingMembershipPayment($member);
+
+    CardCheckout::create([
+        'payable_type' => MembershipPayment::class,
+        'payable_id' => $payment->id,
+        'purpose' => CardCheckout::PURPOSE_MEMBERSHIP,
+        'reference' => $payment->reference,
+        'amount_cents' => $payment->amount_cents,
+        'pay_url' => 'https://shootingsports.test/pay/t',
+        'status' => CardCheckoutStatus::Pending,
+        'created_by_user_id' => $user->id,
+    ]);
+
+    Http::fake([
+        'shootingsports.test/api/partner/v1/checkouts/*' => Http::response([
+            'reference' => $payment->reference,
+            'paystack_reference' => null,
+            'status' => 'pending',
+            'amount_cents' => $payment->amount_cents,
+            'currency' => 'ZAR',
+            'paid_at' => null,
+            'channel' => null,
+        ], 200),
+    ]);
+
+    $this->actingAs($user)
+        ->get(route('payments.card.return', ['reference' => $payment->reference]))
+        ->assertOk()
+        ->assertSee('Still confirming');
+});
+
+it('404s on the return page for another user\'s checkout', function () {
+    cfgShootingSports();
+
+    [$user, $member] = pprcUserWithMember();
+    $payment = pendingMembershipPayment($member);
+
+    CardCheckout::create([
+        'payable_type' => MembershipPayment::class,
+        'payable_id' => $payment->id,
+        'purpose' => CardCheckout::PURPOSE_MEMBERSHIP,
+        'reference' => $payment->reference,
+        'amount_cents' => $payment->amount_cents,
+        'pay_url' => 'https://shootingsports.test/pay/t',
+        'status' => CardCheckoutStatus::Pending,
+        'created_by_user_id' => $user->id,
+    ]);
+
+    [$other] = pprcUserWithMember();
+
+    $this->actingAs($other)
+        ->get(route('payments.card.return', ['reference' => $payment->reference]))
+        ->assertNotFound();
+});
+
+// ---------------------------------------------------------------------------
+// Reconcile command: stale pending → settled via SS
+// ---------------------------------------------------------------------------
+
+it('reconciles a stale pending card checkout that Shooting Sports has marked paid', function () {
+    cfgShootingSports();
+
+    [$user, $member] = pprcUserWithMember();
+    $payment = pendingMembershipPayment($member, amountCents: 95000);
+
+    $checkout = CardCheckout::create([
+        'payable_type' => MembershipPayment::class,
+        'payable_id' => $payment->id,
+        'purpose' => CardCheckout::PURPOSE_MEMBERSHIP,
+        'reference' => $payment->reference,
+        'amount_cents' => 95000,
+        'pay_url' => 'https://shootingsports.test/pay/t',
+        'status' => CardCheckoutStatus::Pending,
+        'created_by_user_id' => $user->id,
+    ]);
+    // Age it past the 15-minute --older-than-minutes default. Setting on the
+    // create() call doesn't work because Eloquent re-stamps timestamps during
+    // the save; forceFill + save with no timestamps is the reliable path.
+    $checkout->timestamps = false;
+    $checkout->forceFill(['created_at' => now()->subHour(), 'updated_at' => now()->subHour()])->save();
+    $checkout->timestamps = true;
+
+    Http::fake([
+        'shootingsports.test/api/partner/v1/checkouts/*' => Http::response([
+            'reference' => $payment->reference,
+            'paystack_reference' => 'ssp_recon_1',
+            'status' => 'paid',
+            'amount_cents' => 95000,
+            'currency' => 'ZAR',
+            'paid_at' => now()->toIso8601String(),
+            'channel' => 'card',
+        ], 200),
+    ]);
+
+    $this->artisan('payments:reconcile-card')->assertSuccessful();
+
+    expect($checkout->fresh()->status)->toBe(CardCheckoutStatus::Paid);
+    expect($payment->fresh()->status)->toBe(PaymentStatus::Confirmed);
+});
+
+it('leaves fresh pending checkouts alone (webhook has first dibs)', function () {
+    cfgShootingSports();
+
+    [$user, $member] = pprcUserWithMember();
+    $payment = pendingMembershipPayment($member);
+
+    CardCheckout::create([
+        'payable_type' => MembershipPayment::class,
+        'payable_id' => $payment->id,
+        'purpose' => CardCheckout::PURPOSE_MEMBERSHIP,
+        'reference' => $payment->reference,
+        'amount_cents' => $payment->amount_cents,
+        'pay_url' => 'https://shootingsports.test/pay/t',
+        'status' => CardCheckoutStatus::Pending,
+        'created_by_user_id' => $user->id,
+        // Created now — well within the 15-minute grace window.
+    ]);
+
+    // Fail the fake so a bug that calls out anyway would surface here.
+    Http::fake(['*' => Http::response(['error' => 'should not fire'], 500)]);
+
+    $this->artisan('payments:reconcile-card')->assertSuccessful();
+
+    Http::assertNothingSent();
+});
+
+// ---------------------------------------------------------------------------
+// EFT visibility toggle (Site Settings → Bank (EFT) → Accept EFT)
+//
+// Four matrix states — card × eft — drive what the portal shows. The toggle
+// is a product-level answer to "I don't check POPs enough" and MUST hide the
+// EFT instructions AND block the uploadProof action server-side.
+// ---------------------------------------------------------------------------
+
+it('hides the EFT reference + proof-upload when EFT is disabled but keeps the card button', function () {
+    cfgShootingSports();
+    config(['payments.eft_enabled' => false]);
+
+    [$user, $member] = pprcUserWithMember();
+    pendingMembershipPayment($member);
+    $this->actingAs($user);
+
+    Livewire::test(Dashboard::class)
+        ->assertDontSee('EFT Payment Details')
+        ->assertDontSee('Your payment reference')
+        ->assertDontSee('Upload proof')
+        ->assertSee('Pay by card on Shooting Sports');
+});
+
+it('shows the EFT reference + proof-upload when EFT is enabled (alongside the card button)', function () {
+    cfgShootingSports();
+    config(['payments.eft_enabled' => true]);
+
+    [$user, $member] = pprcUserWithMember();
+    pendingMembershipPayment($member);
+    $this->actingAs($user);
+
+    Livewire::test(Dashboard::class)
+        ->assertSee('EFT Payment Details')
+        ->assertSee('Your payment reference')
+        ->assertSee('Upload proof')
+        ->assertSee('Pay by card on Shooting Sports');
+});
+
+it('refuses to accept an EFT proof upload when the EFT toggle is off (server-side guard against a stale tab)', function () {
+    cfgShootingSports();
+    config(['payments.eft_enabled' => false]);
+
+    [$user, $member] = pprcUserWithMember();
+    $payment = pendingMembershipPayment($member);
+    $this->actingAs($user);
+
+    // Prime proofUpload then try to call the action. The guard should return
+    // early without touching the membership or the payment row.
+    Livewire::test(Dashboard::class)
+        ->set('proofUpload', \Illuminate\Http\UploadedFile::fake()->create('pop.pdf', 100, 'application/pdf'))
+        ->call('uploadProof', $payment->id);
+
+    expect($payment->fresh()->status)->toBe(PaymentStatus::Pending);
+    expect($payment->fresh()->proof_path)->toBeNull();
+    expect($payment->fresh()->membership->status)->toBe(MembershipStatus::PendingPayment);
+});
+
+it('falls back to a contact-the-club message when both EFT and card are disabled', function () {
+    cfgShootingSportsOff();
+    config(['payments.eft_enabled' => false]);
+
+    [$user, $member] = pprcUserWithMember();
+    pendingMembershipPayment($member);
+    $this->actingAs($user);
+
+    Livewire::test(Dashboard::class)
+        ->assertSee('Payment is temporarily unavailable')
+        ->assertDontSee('Pay by card on Shooting Sports')
+        ->assertDontSee('Upload proof');
+});
+
+it('hides EFT instructions on the match-registrations page when EFT is disabled', function () {
+    cfgShootingSports();
+    config(['payments.eft_enabled' => false]);
+
+    [$user, $member] = pprcUserWithMember();
+
+    $format = \App\Models\MatchFormat::create([
+        'slug' => 'eft-toggle-fmt-'.Str::random(5),
+        'name' => 'EFT Toggle Format',
+        'short_name' => 'ETF',
+        'is_active' => true,
+        'sort_order' => 1,
+    ]);
+    $event = Event::create([
+        'match_format_id' => $format->id,
+        'slug' => 'eft-toggle-match-'.Str::random(5),
+        'title' => 'EFT Toggle Match',
+        'start_date' => now()->addWeek()->toDateString(),
+        'price_cents' => 20000,
+    ]);
+    EventRegistration::create([
+        'event_id' => $event->id,
+        'member_id' => $member->id,
+        'status' => EventRegistrationStatus::Registered,
+        'fee_cents' => $event->price_cents,
+        'payment_reference' => 'EFT-OFF-'.Str::random(6),
+        'registered_at' => now(),
+    ]);
+
+    $this->actingAs($user);
+
+    Livewire::test(MyRegistrations::class)
+        ->assertDontSee('Payment reference')
+        ->assertDontSee('Upload proof')
+        ->assertSee('Pay by card on Shooting Sports');
+});
