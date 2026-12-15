@@ -225,6 +225,13 @@
                               class="h-4 w-4 animate-spin rounded-full border-2 border-slate-950/30 border-t-slate-950"></span>
                     </button>
                 </div>
+                @if ($this->dobNudgeNeeded)
+                    <p class="mt-2 text-xs text-slate-400" data-testid="dob-nudge">
+                        Add your date of birth under
+                        <a href="{{ route('portal.profile.edit') }}" class="text-slate-200 underline underline-offset-2 hover:text-white">Account</a>
+                        to see more options (e.g. the pensioner rate).
+                    </p>
+                @endif
                 @error('selectedTypeId') <p class="mt-2 text-xs text-red-400">{{ $message }}</p> @enderror
             @else
                 <p class="mt-2 text-sm text-slate-400">

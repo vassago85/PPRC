@@ -25,6 +25,31 @@
         </div>
     @endif
 
+    @if (! $this->member)
+        {{-- Logged in but no linked member profile. Used to 403 here; now we
+             render the same shape of page the Dashboard shows a staff / dev
+             account — empty state with a CTA back to the membership picker,
+             and a secondary link to the matches list so they can still see
+             what's coming up even without a profile. --}}
+        <x-ui.empty
+            icon="heroicon-o-calendar-days"
+            title="Complete your membership to register for matches."
+            description="Match entries are tied to a member profile. Pick a membership on your dashboard and you'll be able to enter matches straight after."
+        >
+            <x-slot:action>
+                <div class="flex flex-wrap items-center justify-center gap-3">
+                    <a href="{{ route('portal.dashboard') }}#renew"
+                       class="inline-flex items-center gap-2 rounded-lg bg-white px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-slate-200">
+                        Go to membership picker →
+                    </a>
+                    <a href="{{ url('/matches') }}"
+                       class="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-white/5 px-4 py-2 text-sm font-semibold text-white transition hover:bg-white/10">
+                        See upcoming matches
+                    </a>
+                </div>
+            </x-slot:action>
+        </x-ui.empty>
+    @else
     @if ($this->payable->isNotEmpty())
         @php
             $bankName = \App\Models\SiteSetting::get('payments.bank.bank', '');
@@ -235,4 +260,5 @@
             @endif
         </section>
     @endforeach
+    @endif
 </div>

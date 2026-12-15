@@ -150,7 +150,22 @@ class Dashboard extends Component
     #[Computed]
     public function types(): Collection
     {
-        return app(MembershipTypeService::class)->activeForRegistration();
+        // Pass the member so age-gated types the DOB can't satisfy (e.g.
+        // Pensioner at_least 65) are hidden instead of lying about what's
+        // available. See MembershipTypeService for the filter semantics.
+        return app(MembershipTypeService::class)->activeForRegistration($this->member);
+    }
+
+    /**
+     * True when the member has no DOB on file and that's hiding age-gated
+     * types from the picker. The view uses this to show an "Add your date
+     * of birth under Account to see more options" line next to the select,
+     * so the member knows why Pensioner (and friends) aren't listed.
+     */
+    #[Computed]
+    public function dobNudgeNeeded(): bool
+    {
+        return app(MembershipTypeService::class)->hasAgeGatedTypesHiddenByMissingDob($this->member);
     }
 
     #[Computed]

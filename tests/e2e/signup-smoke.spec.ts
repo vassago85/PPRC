@@ -85,21 +85,29 @@ test('a prospect can sign up, verify email, and land in pending payment', async 
     const picker = page.locator('[data-testid="membership-picker"]');
     await expect(picker).toBeVisible();
 
-    // Pick the cheapest offered type — index 1 because option 0 is the
-    // placeholder "Choose..." entry.
+    // Pick the cheapest *paid* offered type — skip R 0.00 rows because
+    // MembershipIssuer routes a free type straight to PendingApproval
+    // (no money owed, no banking details page), which short-circuits the
+    // "banking details visible" leg this spec is supposed to assert. The
+    // legacy "Full member — R 0.00" row in the production seed lives in
+    // the dropdown for now and would be picked otherwise.
     const select = picker.locator('[data-testid="membership-type-select"]');
     const options = await select.locator('option').all();
-    let cheapestIndex = 1;
+    let cheapestIndex = -1;
     let cheapestPrice = Number.POSITIVE_INFINITY;
     for (let i = 1; i < options.length; i++) {
         const text = (await options[i].textContent()) ?? '';
         const match = text.match(/R\s*([\d,.]+)/);
         if (!match) continue;
         const price = Number.parseFloat(match[1].replace(/,/g, ''));
-        if (Number.isFinite(price) && price < cheapestPrice) {
+        if (!Number.isFinite(price) || price <= 0) continue;
+        if (price < cheapestPrice) {
             cheapestPrice = price;
             cheapestIndex = i;
         }
+    }
+    if (cheapestIndex < 0) {
+        throw new Error('Spec requires at least one paid membership type in the picker.');
     }
     const cheapestValue = await options[cheapestIndex].getAttribute('value');
     if (!cheapestValue) {
@@ -110,9 +118,10 @@ test('a prospect can sign up, verify email, and land in pending payment', async 
     await picker.locator('[data-testid="membership-submit"]').click();
 
     // 5. The flash message confirms the application landed; the Current
-    //    membership section flips to pending state with banking details.
-    //    "Pending approval" per-se only shows after proof upload; the honest
-    //    first state is "Pending payment" with the EFT reference visible.
+    //    membership section flips to pending state with banking details for
+    //    a paid type. The seeded Standard Membership is R1,500, so this
+    //    asserts the PendingPayment branch. (A R0 type would land in
+    //    PendingApproval instead — see the cheapest-type filter above.)
     await expect(page.getByText(/Application submitted/i)).toBeVisible();
     await expect(page.getByText(/Pending payment/i).first()).toBeVisible();
 });

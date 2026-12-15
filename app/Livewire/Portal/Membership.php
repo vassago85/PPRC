@@ -66,12 +66,24 @@ class Membership extends Component
 
     /**
      * Types shown in the Join / Renew dropdown. Mirrors Dashboard::types()
-     * so both pages advertise the same catalogue.
+     * so both pages advertise the same catalogue — including the DOB-based
+     * filtering that hides age-gated types the member can't satisfy.
      */
     #[Computed]
     public function types()
     {
-        return app(MembershipTypeService::class)->activeForRegistration();
+        return app(MembershipTypeService::class)->activeForRegistration($this->member());
+    }
+
+    /**
+     * Same signal as Dashboard::dobNudgeNeeded() — used to render the "add
+     * your DOB" hint under the picker when missing DOB is the reason an
+     * age-gated option isn't showing.
+     */
+    #[Computed]
+    public function dobNudgeNeeded(): bool
+    {
+        return app(MembershipTypeService::class)->hasAgeGatedTypesHiddenByMissingDob($this->member());
     }
 
     #[Computed]

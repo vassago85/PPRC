@@ -23,31 +23,42 @@ class MyRegistrations extends Component
 
     public function mount(): void
     {
-        abort_unless(auth()->user()?->member, 403);
+        // Only require being signed in. A logged-in user with no linked
+        // member profile (fresh signup still at Choosing plan, or a staff
+        // account seeded without a Member row) used to get a bare 403
+        // white-page here with no nav and no way out. The view now
+        // handles a null member with a calm empty state + CTA back to
+        // the membership picker, matching portal.documents' behaviour.
+        abort_unless(auth()->check(), 403);
     }
 
     #[Computed]
-    public function member(): Member
+    public function member(): ?Member
     {
-        return auth()->user()->member;
+        return auth()->user()?->member;
     }
 
     /**
      * The member ids the logged-in adult may manage — themselves plus every
      * linked sub-member (juniors, spouse). Every query and action here scopes
      * through this set so a tampered id in a wire:call can never touch a
-     * stranger's registration.
+     * stranger's registration. Returns an empty array for accounts with no
+     * linked Member row, so every scoped query naturally finds nothing.
      *
      * @return array<int, int>
      */
     protected function householdMemberIds(): array
     {
-        return $this->member->householdMembers()->pluck('id')->all();
+        return $this->member?->householdMembers()->pluck('id')->all() ?? [];
     }
 
     #[Computed]
     public function registrations(): Collection
     {
+        if ($this->householdMemberIds() === []) {
+            return collect();
+        }
+
         return EventRegistration::query()
             ->whereIn('member_id', $this->householdMemberIds())
             ->with([
@@ -92,7 +103,10 @@ class MyRegistrations extends Component
     {
         // Scoped to the household set so a stranger's registration id 404s
         // rather than silently cancelling their entry — same IDOR-hardened
-        // shape as the shop / membership proof paths.
+        // shape as the shop / membership proof paths. A caller with no
+        // Member row has an empty set, so findOrFail naturally 404s.
+        abort_if($this->householdMemberIds() === [], 404);
+
         $reg = EventRegistration::query()
             ->whereIn('member_id', $this->householdMemberIds())
             ->whereHas('event', fn ($q) => $q->where('start_date', '>=', today()))
@@ -111,6 +125,8 @@ class MyRegistrations extends Component
 
     public function uploadProof(int $registrationId): void
     {
+        abort_if($this->householdMemberIds() === [], 404);
+
         $this->validate([
             "proofUploads.$registrationId" => ['required', 'file', 'max:8192', 'mimes:pdf,jpg,jpeg,png'],
         ], [], [

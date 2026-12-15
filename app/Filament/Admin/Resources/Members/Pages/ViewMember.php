@@ -529,12 +529,33 @@ class ViewMember extends Page
             }
         }
 
-        if ($this->record->join_date) {
+        // "Became a member" should fire on the day the member actually became
+        // one — i.e. the first membership was activated by a committee member
+        // (approved_at). Before this fix it fired on join_date, which
+        // MemberService::register() sets to today() at account creation, so
+        // every Pending signup had a "Became a member" row on their sign-up
+        // date sitting next to "Signed up" — misleading for anyone still
+        // stuck at "Choosing plan". Fall back to join_date only for legacy
+        // imports that have no memberships row (bulk-imported active members).
+        $becameMemberAt = $this->record->memberships
+            ->filter(fn ($m) => $m->approved_at !== null)
+            ->sortBy('approved_at')
+            ->first()
+            ?->approved_at;
+
+        if ($becameMemberAt === null
+            && $this->record->join_date
+            && $this->record->lifecycle?->value === 'active'
+            && $this->record->memberships->isEmpty()) {
+            $becameMemberAt = Carbon::parse($this->record->join_date);
+        }
+
+        if ($becameMemberAt) {
             $events->push([
-                'at' => Carbon::parse($this->record->join_date),
+                'at' => $becameMemberAt,
                 'icon' => 'heroicon-o-user-group',
                 'title' => 'Became a member',
-                'detail' => Carbon::parse($this->record->join_date)->format('D d M Y'),
+                'detail' => $becameMemberAt->format('D d M Y'),
             ]);
         }
 

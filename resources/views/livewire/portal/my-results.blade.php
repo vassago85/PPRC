@@ -4,7 +4,24 @@
         <p class="mt-1 text-sm text-slate-400">Your shooting results across all events.</p>
     </div>
 
-    @if ($this->results->isEmpty())
+    @if (! $this->member)
+        {{-- Logged in but no linked member profile: staff / dev accounts, or
+             a brand-new signup still at the "choose a membership" step. Used
+             to 403 on mount; now we render a calm empty state that points
+             them at the picker rather than a bare permission-denied page. --}}
+        <x-ui.empty
+            icon="heroicon-o-trophy"
+            title="Results appear here once you've shot a match."
+            description="Join PPRC first and your scores will be tracked against your profile across the season."
+        >
+            <x-slot:action>
+                <a href="{{ route('portal.dashboard') }}#renew"
+                   class="inline-flex items-center gap-2 rounded-lg bg-white px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-slate-200">
+                    Go to membership picker →
+                </a>
+            </x-slot:action>
+        </x-ui.empty>
+    @elseif ($this->results->isEmpty())
         <x-ui.empty
             icon="heroicon-o-trophy"
             title="No results yet."

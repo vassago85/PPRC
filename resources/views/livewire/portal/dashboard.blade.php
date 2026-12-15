@@ -112,6 +112,13 @@
                             <span wire:loading wire:target="renew" class="h-4 w-4 animate-spin rounded-full border-2 border-slate-950/30 border-t-slate-950"></span>
                         </button>
                     </div>
+                    @if ($this->dobNudgeNeeded)
+                        <p class="mt-2 text-xs text-slate-400" data-testid="dob-nudge">
+                            Add your date of birth under
+                            <a href="{{ route('portal.profile.edit') }}" class="text-slate-200 underline underline-offset-2 hover:text-white">Account</a>
+                            to see more options (e.g. the pensioner rate).
+                        </p>
+                    @endif
                     @error('selectedTypeId') <p class="mt-2 text-xs text-red-400">{{ $message }}</p> @enderror
                 </div>
             @endif
@@ -149,6 +156,13 @@
                         <span wire:loading wire:target="apply" class="h-4 w-4 animate-spin rounded-full border-2 border-slate-950/30 border-t-slate-950"></span>
                     </button>
                 </div>
+                @if ($this->dobNudgeNeeded)
+                    <p class="mt-2 text-xs text-slate-400" data-testid="dob-nudge">
+                        Add your date of birth under
+                        <a href="{{ route('portal.profile.edit') }}" class="text-slate-200 underline underline-offset-2 hover:text-white">Account</a>
+                        to see more options (e.g. the pensioner rate).
+                    </p>
+                @endif
                 @error('selectedTypeId') <p class="mt-2 text-xs text-red-400">{{ $message }}</p> @enderror
             @endif
         @endif
@@ -220,19 +234,31 @@
         </section>
     </div>
 
-    {{-- Quick actions row --}}
+    {{-- Quick actions row. Registrations and All results are tied to a
+         member profile with a current (or past) membership; for a user who
+         has neither, both tiles redirect to the membership picker on this
+         page rather than taking them to pages that would just show an empty
+         state. One tile at the bottom, same place every time, with
+         state-aware copy so the dashboard never dead-ends. --}}
+    @php
+        $hasMembership = $this->membership !== null;
+        $registrationsHref = $hasMembership ? route('portal.registrations') : route('portal.dashboard') . '#renew';
+        $registrationsLabel = $hasMembership ? 'Registrations' : 'Pick a membership first';
+        $resultsHref = $hasMembership ? route('portal.results') : route('portal.dashboard') . '#renew';
+        $resultsLabel = $hasMembership ? 'All results' : 'Pick a membership first';
+    @endphp
     <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <a href="{{ route('portal.registrations') }}" class="group flex flex-col items-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] p-5 text-center transition hover:border-white/20 hover:bg-white/[0.06]">
+        <a href="{{ $registrationsHref }}" class="group flex flex-col items-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] p-5 text-center transition hover:border-white/20 hover:bg-white/[0.06]">
             <div class="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-slate-400 transition group-hover:text-white">
                 <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 0 1 2.25-2.25h13.5A2.25 2.25 0 0 1 21 7.5v11.25m-18 0A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75m-18 0v-7.5A2.25 2.25 0 0 1 5.25 9h13.5A2.25 2.25 0 0 1 21 11.25v7.5" /></svg>
             </div>
-            <span class="text-xs font-medium text-slate-400 group-hover:text-white">Registrations</span>
+            <span class="text-xs font-medium text-slate-400 group-hover:text-white">{{ $registrationsLabel }}</span>
         </a>
-        <a href="{{ route('portal.results') }}" class="group flex flex-col items-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] p-5 text-center transition hover:border-white/20 hover:bg-white/[0.06]">
+        <a href="{{ $resultsHref }}" class="group flex flex-col items-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] p-5 text-center transition hover:border-white/20 hover:bg-white/[0.06]">
             <div class="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-slate-400 transition group-hover:text-white">
                 <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M16.5 18.75h-9m9 0a3 3 0 0 1 3 3h-15a3 3 0 0 1 3-3m9 0v-3.375c0-.621-.503-1.125-1.125-1.125h-.871M7.5 18.75v-3.375c0-.621.504-1.125 1.125-1.125h.872m5.007 0H9.497m5.007 0a7.454 7.454 0 0 1-.982-3.172M9.497 14.25a7.454 7.454 0 0 0 .982-3.172M8.25 8.25a4.5 4.5 0 1 1 9 0 4.5 4.5 0 0 1-9 0Z" /></svg>
             </div>
-            <span class="text-xs font-medium text-slate-400 group-hover:text-white">All results</span>
+            <span class="text-xs font-medium text-slate-400 group-hover:text-white">{{ $resultsLabel }}</span>
         </a>
         <a href="{{ route('portal.documents') }}" class="group flex flex-col items-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] p-5 text-center transition hover:border-white/20 hover:bg-white/[0.06]">
             <div class="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-slate-400 transition group-hover:text-white">
