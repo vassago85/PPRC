@@ -5,18 +5,20 @@ namespace App\Services\Payments\ShootingSports;
 use Carbon\CarbonImmutable;
 
 /**
- * What `GET /api/partner/v1/checkouts/{reference}` returns. Represents the
- * remote view of a checkout; the gateway converts the HTTP payload into
- * this DTO so the settler and return page don't have to parse raw JSON.
+ * What `GET /api/partner/v1/checkouts/{public_token}?reference=…` returns.
+ * Represents the remote view of a checkout; the gateway converts the HTTP
+ * payload into this DTO so the settler and return page don't have to parse
+ * raw JSON.
  *
- * `paystackReference` and `paidAt` are only populated once Shooting Sports
- * has confirmed the card charge. `channel` records what Paystack said about
- * how the money arrived (card / eft / qr), echoed from the verified
- * transaction — useful for the admin's "where did this come from" story.
+ * `paystackReference`, `paidAt`, and `channel` are only populated once
+ * Shooting Sports has confirmed the card charge. `publicToken` echoes back
+ * the path segment used in the lookup; `reference` is PPRC's own reference
+ * (`partner_reference` on the wire) for cross-check.
  */
 final readonly class CardCheckoutStatus
 {
     public function __construct(
+        public string $publicToken,
         public string $reference,
         public ?string $paystackReference,
         public string $status,
@@ -37,6 +39,16 @@ final readonly class CardCheckoutStatus
         return $this->status === 'pending';
     }
 
+    public function isFailed(): bool
+    {
+        return $this->status === 'failed';
+    }
+
+    public function isExpired(): bool
+    {
+        return $this->status === 'expired';
+    }
+
     public static function fromArray(array $payload): self
     {
         $paidAt = isset($payload['paid_at']) && $payload['paid_at']
@@ -44,10 +56,11 @@ final readonly class CardCheckoutStatus
             : null;
 
         return new self(
-            reference: (string) ($payload['reference'] ?? ''),
+            publicToken: (string) ($payload['public_token'] ?? ''),
+            reference: (string) ($payload['partner_reference'] ?? ''),
             paystackReference: $payload['paystack_reference'] ?? null,
             status: (string) ($payload['status'] ?? 'pending'),
-            amountCents: (int) ($payload['amount_cents'] ?? 0),
+            amountCents: (int) ($payload['amount'] ?? 0),
             currency: (string) ($payload['currency'] ?? 'ZAR'),
             paidAt: $paidAt,
             channel: $payload['channel'] ?? null,

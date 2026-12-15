@@ -14,6 +14,7 @@ enum CardCheckoutStatus: string
 {
     case Pending = 'pending';
     case Paid = 'paid';
+    case Failed = 'failed';
     case Expired = 'expired';
     case Mismatch = 'mismatch';
 
@@ -22,6 +23,7 @@ enum CardCheckoutStatus: string
         return match ($this) {
             self::Pending => 'Awaiting payment',
             self::Paid => 'Paid',
+            self::Failed => 'Card declined',
             self::Expired => 'Expired',
             self::Mismatch => 'Amount mismatch',
         };

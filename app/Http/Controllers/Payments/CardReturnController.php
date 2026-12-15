@@ -62,9 +62,9 @@ class CardReturnController extends Controller
         // If we still think it's pending, ask SS for the authoritative state.
         // Transport errors here don't block the page — fall through to the
         // "still confirming" copy and let the reconcile command catch up.
-        if ($checkout->isPending()) {
+        if ($checkout->isPending() && filled($checkout->public_token)) {
             try {
-                $remote = $this->gateway->fetchCheckout($reference);
+                $remote = $this->gateway->fetchCheckout($checkout->public_token, $reference);
 
                 if ($remote !== null && $remote->isPaid() && $remote->paidAt && $remote->paystackReference) {
                     $this->settler->settle(

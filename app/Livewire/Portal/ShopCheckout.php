@@ -305,6 +305,7 @@ class ShopCheckout extends Component
             reference: $order->eft_reference,
             amountCents: (int) $order->total_cents,
             email: (string) $user->email,
+            customerName: (string) ($order->ship_to_name ?: $user->name ?? 'PPRC member'),
             description: 'Shop order · '.($order->run?->title ?? 'PPRC shop'),
         );
     }

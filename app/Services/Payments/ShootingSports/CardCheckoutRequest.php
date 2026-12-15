@@ -4,11 +4,15 @@ namespace App\Services\Payments\ShootingSports;
 
 /**
  * Shape of a `POST /api/partner/v1/checkouts` call to the Shooting Sports
- * partner API. All fields are required by the spec; the one exception is
- * `payee` which is left null for payments that should settle into PPRC's
- * own subaccount (the default). A non-null payee is a sub-organisation slug
- * on Shooting Sports — currently unused on PPRC, reserved for per-match-
- * director payouts once the federation sub-org work lands.
+ * partner API. Field names on the wire are **Shooting Sports' names**, not
+ * the internal PHP names — SS uses `partner_reference`, `amount`,
+ * `customer_email`, `customer_name` and `payee_organisation_slug`. We keep
+ * PHP property names closer to PPRC's own vocabulary and serialize them to
+ * the SS names in `toArray()`.
+ *
+ * The slug tells SS which sub-organisation on their side (and therefore
+ * which Paystack subaccount) the money should settle into. For PPRC that's
+ * always 'pprc' unless a per-match-director payout ever gets wired up.
  */
 final readonly class CardCheckoutRequest
 {
@@ -17,10 +21,11 @@ final readonly class CardCheckoutRequest
         public string $purpose,
         public int $amountCents,
         public string $email,
+        public string $customerName,
         public string $description,
         public string $returnUrl,
         public string $currency = 'ZAR',
-        public ?string $payee = null,
+        public string $organisationSlug = 'pprc',
     ) {
     }
 
@@ -30,14 +35,15 @@ final readonly class CardCheckoutRequest
     public function toArray(): array
     {
         return [
-            'reference' => $this->reference,
+            'partner_reference' => $this->reference,
             'purpose' => $this->purpose,
-            'amount_cents' => $this->amountCents,
+            'amount' => $this->amountCents,
             'currency' => $this->currency,
-            'email' => $this->email,
+            'customer_email' => $this->email,
+            'customer_name' => $this->customerName,
             'description' => $this->description,
             'return_url' => $this->returnUrl,
-            'payee' => $this->payee,
+            'payee_organisation_slug' => $this->organisationSlug,
         ];
     }
 }

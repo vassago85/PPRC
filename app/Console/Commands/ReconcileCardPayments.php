@@ -56,8 +56,17 @@ class ReconcileCardPayments extends Command
         $errors = 0;
 
         foreach ($rows as $row) {
+            if (blank($row->public_token)) {
+                // Legacy rows created before the SS contract added public_token
+                // can't be reconciled remotely; the member can click Pay by
+                // card again to start a fresh checkout.
+                $this->warn("Skipping {$row->reference}: no public_token, needs a fresh checkout.");
+
+                continue;
+            }
+
             try {
-                $remote = $gateway->fetchCheckout($row->reference);
+                $remote = $gateway->fetchCheckout($row->public_token, $row->reference);
             } catch (CardPaymentsUnavailable|Throwable $e) {
                 $errors++;
                 $this->warn("Fetch failed for {$row->reference}: {$e->getMessage()}");

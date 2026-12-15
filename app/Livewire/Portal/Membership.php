@@ -399,8 +399,27 @@ class Membership extends Component
             reference: $payment->reference,
             amountCents: (int) $payment->amount_cents,
             email: (string) $user->email,
+            customerName: $this->customerNameFor($user, $payment->membership?->member),
             description: $typeName.' · '.$payment->reference,
         );
+    }
+
+    /**
+     * Best-effort display name sent to Shooting Sports as `customer_name`.
+     * Shared with Dashboard's `payByCardMembership` — we duplicate it here
+     * instead of hoisting to a shared helper because the two components
+     * don't share a base class and the helper is three lines.
+     */
+    protected function customerNameFor($user, $member = null): string
+    {
+        if ($member) {
+            $name = trim(($member->first_name ?? '').' '.($member->last_name ?? ''));
+            if ($name !== '') {
+                return $name;
+            }
+        }
+
+        return (string) ($user->name ?? 'PPRC member');
     }
 
     public function startEftPayment(int $membershipId): void

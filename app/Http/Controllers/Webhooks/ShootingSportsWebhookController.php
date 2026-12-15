@@ -2,31 +2,44 @@
 
 namespace App\Http\Controllers\Webhooks;
 
+use App\Enums\CardCheckoutStatus as CheckoutStatus;
 use App\Http\Controllers\Controller;
 use App\Models\CardCheckout;
 use App\Services\Payments\CardPaymentSettler;
-use App\Services\Payments\SettleResult;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
  * Receives signed notifications from Shooting Sports when a partner checkout
- * is confirmed as paid.
+ * is confirmed as paid / failed / expired.
  *
- * Signature scheme (spec §NotifyPartnerOfCheckout):
+ * Signature scheme (shared with outbound — see ShootingSportsGateway):
  *
- *  X-SS-Timestamp: unix seconds (must be within 5 minutes of now)
- *  X-SS-Signature: hex(hmac_sha256(timestamp + "." + rawBody, webhook_secret))
+ *   X-Partner-Timestamp: unix seconds (must be within 5 minutes of now)
+ *   X-Partner-Signature: hex(hmac_sha256(timestamp + "\n" + rawBody, webhook_secret))
+ *   X-Partner-Key:       informational — the partner identifier SS expects
+ *                        us to recognise. We accept the request as long as
+ *                        the signature verifies.
  *
- * On a bad signature or stale timestamp we return 401 — Shooting Sports backs
- * off and retries. On an unknown reference we return 200 and log — this is
- * a "stop retrying" signal because there's nothing we can do with a
- * checkout we don't know about (webhook_secret leaked and someone's forging,
- * or a cross-environment mix-up). On settler failure we return 500 so the
- * notification is retried per the SS backoff schedule.
+ * Supported `event` values (spec §Flow-to-build, step 4):
+ *  - partner_checkout.paid    → settle the payable
+ *  - partner_checkout.failed  → mark the checkout as failed, member retries
+ *  - partner_checkout.expired → mark the checkout as expired
+ *
+ * Response contract:
+ *  - 204 No Content  → processed (or safely deduped); SS stops retrying.
+ *  - 4xx             → permanent failure (bad signature, bad body, unknown
+ *                      reference). SS stops retrying.
+ *  - 5xx             → transient failure (settler threw); SS retries with
+ *                      backoff per its own schedule.
+ *
+ * Deliveries are treated as idempotent — a `paid` event may arrive twice and
+ * must not double-settle. Idempotency is enforced by CardPaymentSettler via
+ * `lockForUpdate` + `settled_at` guard.
  */
 class ShootingSportsWebhookController extends Controller
 {
@@ -45,8 +58,8 @@ class ShootingSportsWebhookController extends Controller
             return response('', 503);
         }
 
-        $timestamp = (string) $request->header('X-SS-Timestamp', '');
-        $signature = (string) $request->header('X-SS-Signature', '');
+        $timestamp = (string) $request->header('X-Partner-Timestamp', '');
+        $signature = (string) $request->header('X-Partner-Signature', '');
         $rawBody = (string) $request->getContent();
 
         if (! $this->verifySignature($timestamp, $signature, $rawBody, $secret)) {
@@ -70,36 +83,41 @@ class ShootingSportsWebhookController extends Controller
         }
 
         $event = (string) ($payload['event'] ?? '');
-        if ($event !== 'checkout.paid') {
-            // Future events may arrive here (checkout.expired, say). We
-            // acknowledge them so SS doesn't retry forever, and log for
-            // forensics. Settlement only runs on checkout.paid.
-            Log::info('ShootingSports webhook: ignoring non-paid event', ['event' => $event]);
+        $reference = (string) ($payload['partner_reference'] ?? '');
+        $publicToken = (string) ($payload['public_token'] ?? '');
 
-            return response('', 200);
+        if ($reference === '' && $publicToken === '') {
+            Log::warning('ShootingSports webhook missing both partner_reference and public_token');
+
+            return response('', 400);
         }
 
-        $reference = (string) ($payload['reference'] ?? '');
-        $checkout = CardCheckout::query()->where('reference', $reference)->first();
+        $checkout = $this->resolveCheckout($reference, $publicToken);
 
         if ($checkout === null) {
-            Log::warning('ShootingSports webhook for unknown reference; acknowledging', [
-                'reference' => $reference,
+            // A webhook for a checkout we don't know about is terminal — either
+            // the webhook_secret has leaked and someone is forging (log +
+            // reject so SS stops retrying), or a cross-environment mix-up.
+            Log::warning('ShootingSports webhook for unknown checkout; rejecting', [
+                'event' => $event,
+                'partner_reference' => $reference,
+                'public_token' => $publicToken,
             ]);
 
-            return response('', 200);
+            return response('', 404);
         }
 
         try {
-            $result = $this->settler->settle(
-                checkout: $checkout,
-                amountCents: (int) ($payload['amount_cents'] ?? 0),
-                paystackReference: (string) ($payload['paystack_reference'] ?? ''),
-                paidAt: CarbonImmutable::parse($payload['paid_at'] ?? now()),
-            );
+            return match ($event) {
+                'partner_checkout.paid' => $this->handlePaid($checkout, $payload),
+                'partner_checkout.failed' => $this->handleFailed($checkout, $payload),
+                'partner_checkout.expired' => $this->handleExpired($checkout),
+                default => $this->acknowledgeUnknown($event),
+            };
         } catch (Throwable $e) {
-            Log::error('ShootingSports webhook settler threw', [
-                'reference' => $reference,
+            Log::error('ShootingSports webhook handler threw', [
+                'event' => $event,
+                'reference' => $checkout->reference,
                 'exception' => $e->getMessage(),
             ]);
 
@@ -107,24 +125,116 @@ class ShootingSportsWebhookController extends Controller
             // secondary safety net, not the primary one.
             return response('', 500);
         }
-
-        // 200 is the right answer for all three legitimate outcomes:
-        //  - Settled: work done.
-        //  - AlreadySettled: duplicate notification, no work, no retry.
-        //  - Mismatch: we logged + flagged; no useful retry possible since
-        //    the amount won't change on SS's side.
-        Log::info('ShootingSports webhook settled', [
-            'reference' => $reference,
-            'result' => $result->value,
-        ]);
-
-        return response('', 200);
     }
 
     /**
-     * Timestamp must be within 5 minutes (900 s one way is too generous for
-     * replay protection; 300 s matches the outbound-signing window in the
-     * gateway and the spec's "within 5 minutes" requirement).
+     * Match by partner_reference first (that's PPRC's unique key), fall back
+     * to public_token. Both are indexed; one is usually enough.
+     */
+    protected function resolveCheckout(string $reference, string $publicToken): ?CardCheckout
+    {
+        if ($reference !== '') {
+            $hit = CardCheckout::query()->where('reference', $reference)->first();
+            if ($hit !== null) {
+                return $hit;
+            }
+        }
+
+        if ($publicToken !== '') {
+            return CardCheckout::query()->where('public_token', $publicToken)->first();
+        }
+
+        return null;
+    }
+
+    protected function handlePaid(CardCheckout $checkout, array $payload): Response
+    {
+        $result = $this->settler->settle(
+            checkout: $checkout,
+            amountCents: (int) ($payload['amount'] ?? 0),
+            paystackReference: (string) ($payload['paystack_reference'] ?? ''),
+            paidAt: CarbonImmutable::parse($payload['paid_at'] ?? now()),
+        );
+
+        Log::info('ShootingSports webhook settled', [
+            'reference' => $checkout->reference,
+            'result' => $result->value,
+        ]);
+
+        return response('', 204);
+    }
+
+    /**
+     * Card decline (or any Paystack-side failure). We flag the checkout so
+     * the member can retry and the admin has an audit trail, but we don't
+     * touch the underlying payable — it stays pending so the member can
+     * either try again by card or (if EFT is still enabled) pay the EFT way.
+     * Guarded by lockForUpdate so a concurrent `paid` webhook wins cleanly.
+     */
+    protected function handleFailed(CardCheckout $checkout, array $payload): Response
+    {
+        DB::transaction(function () use ($checkout) {
+            $fresh = CardCheckout::query()->lockForUpdate()->findOrFail($checkout->id);
+
+            if ($fresh->isSettled()) {
+                // A `paid` already won the race; don't demote.
+                return;
+            }
+
+            if ($fresh->status === CheckoutStatus::Paid) {
+                return;
+            }
+
+            $fresh->update(['status' => CheckoutStatus::Failed]);
+        });
+
+        Log::info('ShootingSports webhook failed event processed', [
+            'reference' => $checkout->reference,
+            'reason' => $payload['reason'] ?? null,
+        ]);
+
+        return response('', 204);
+    }
+
+    /**
+     * SS's hourly expiry job flipped the checkout to expired. Mirror locally
+     * so the reconcile command stops polling and the member can start fresh.
+     */
+    protected function handleExpired(CardCheckout $checkout): Response
+    {
+        DB::transaction(function () use ($checkout) {
+            $fresh = CardCheckout::query()->lockForUpdate()->findOrFail($checkout->id);
+
+            if ($fresh->isSettled()) {
+                return;
+            }
+
+            if ($fresh->status === CheckoutStatus::Paid) {
+                return;
+            }
+
+            $fresh->update(['status' => CheckoutStatus::Expired]);
+        });
+
+        Log::info('ShootingSports webhook expired event processed', [
+            'reference' => $checkout->reference,
+        ]);
+
+        return response('', 204);
+    }
+
+    protected function acknowledgeUnknown(string $event): Response
+    {
+        Log::info('ShootingSports webhook: ignoring unrecognised event', ['event' => $event]);
+
+        // 204 (not 400) because a forward-compatible event SS adds later
+        // should NOT cause SS to retry forever — we just don't know about it.
+        return response('', 204);
+    }
+
+    /**
+     * Timestamp must be within 5 minutes — spec §signature-recipe.
+     * HMAC body separator is "\n" (not ".") per the SS contract.
      */
     protected function verifySignature(string $timestamp, string $signature, string $rawBody, string $secret): bool
     {
@@ -140,7 +250,7 @@ class ShootingSportsWebhookController extends Controller
             return false;
         }
 
-        $expected = hash_hmac('sha256', $timestamp.'.'.$rawBody, $secret);
+        $expected = hash_hmac('sha256', $timestamp."\n".$rawBody, $secret);
 
         return hash_equals($expected, $signature);
     }

@@ -305,8 +305,26 @@ class Dashboard extends Component
             reference: $payment->reference,
             amountCents: (int) $payment->amount_cents,
             email: (string) $user->email,
+            customerName: $this->customerNameFor($user, $payment->membership?->member),
             description: $typeName.' · '.$payment->reference,
         );
+    }
+
+    /**
+     * Best-effort display name to send to Shooting Sports as `customer_name`.
+     * Member record wins (has first/last split); user->name is the fallback
+     * for the rare pending-payment-before-member-row case.
+     */
+    protected function customerNameFor($user, $member = null): string
+    {
+        if ($member) {
+            $name = trim(($member->first_name ?? '').' '.($member->last_name ?? ''));
+            if ($name !== '') {
+                return $name;
+            }
+        }
+
+        return (string) ($user->name ?? 'PPRC member');
     }
 
     public function uploadProof(int $paymentId): void

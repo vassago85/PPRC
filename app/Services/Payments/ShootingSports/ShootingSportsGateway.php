@@ -78,14 +78,21 @@ class ShootingSportsGateway
      * still sees "Payment received". The reconcile command uses it as a
      * safety net for the same reason.
      *
+     * SS uses its own `public_token` as the authoritative path segment and
+     * only accepts PPRC's `partner_reference` as a query-string cross-check,
+     * so both must be supplied.
+     *
      * @throws CardPaymentsUnavailable on transport failure. A 404 (checkout
      *                                 not found) returns null instead.
      */
-    public function fetchCheckout(string $reference): ?CardCheckoutStatus
+    public function fetchCheckout(string $publicToken, string $reference): ?CardCheckoutStatus
     {
         $this->assertConfigured();
 
-        $response = $this->call('GET', '/api/partner/v1/checkouts/'.rawurlencode($reference), []);
+        $path = '/api/partner/v1/checkouts/'.rawurlencode($publicToken)
+            .'?reference='.rawurlencode($reference);
+
+        $response = $this->call('GET', $path, []);
 
         if ($response === null) {
             throw CardPaymentsUnavailable::transport('request failed after retries');
@@ -99,6 +106,7 @@ class ShootingSportsGateway
             Log::warning('ShootingSports fetchCheckout failed', [
                 'status' => $response->status(),
                 'body' => $response->json(),
+                'public_token' => $publicToken,
                 'reference' => $reference,
             ]);
             throw CardPaymentsUnavailable::transport("Shooting Sports returned {$response->status()}");
@@ -111,10 +119,12 @@ class ShootingSportsGateway
      * Send a signed HTTP request to the partner API. Headers:
      *  - X-Partner-Key:       the public key_id
      *  - X-Partner-Timestamp: current unix seconds
-     *  - X-Partner-Signature: hex(hmac_sha256(timestamp + "." + rawBody, signing_secret))
+     *  - X-Partner-Signature: hex(hmac_sha256(timestamp + "\n" + rawBody, signing_secret))
      *
      * For GET requests the body is the empty string, so the signature only
-     * covers the timestamp separator — same shape SS expects.
+     * covers the timestamp + newline — same shape SS expects. Retries three
+     * times with a 200ms gap so a single packet-loss blip on the WAN hop
+     * doesn't force the member to re-click.
      */
     protected function call(string $method, string $path, array $body)
     {
@@ -125,11 +135,12 @@ class ShootingSportsGateway
 
         $rawBody = $method === 'GET' ? '' : json_encode($body, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
         $timestamp = (string) time();
-        $signature = hash_hmac('sha256', $timestamp.'.'.$rawBody, $signingSecret);
+        $signature = hash_hmac('sha256', $timestamp."\n".$rawBody, $signingSecret);
 
         try {
             $req = Http::timeout(15)
                 ->acceptJson()
+                ->retry(3, 200, throw: false)
                 ->withHeaders([
                     'X-Partner-Key' => $keyId,
                     'X-Partner-Timestamp' => $timestamp,

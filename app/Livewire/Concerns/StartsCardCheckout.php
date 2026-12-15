@@ -35,6 +35,7 @@ trait StartsCardCheckout
         string $reference,
         int $amountCents,
         string $email,
+        string $customerName,
         string $description,
     ): ?Redirector {
         $existing = CardCheckout::query()
@@ -46,9 +47,9 @@ trait StartsCardCheckout
 
         if ($existing && $existing->amount_cents === $amountCents && filled($existing->pay_url)) {
             // Same amount still owed and the pay page is still live. Shooting
-            // Sports expires the checkout after 24 hours — reconcile sweeps
-            // mark the row expired here before that happens, so we won't
-            // reuse a stale pay_url pointing at nothing.
+            // Sports expires the checkout on its own (hourly job + webhook);
+            // reconcile sweeps mark the row expired here before that happens,
+            // so we won't reuse a stale pay_url pointing at nothing.
             return redirect()->away($existing->pay_url);
         }
 
@@ -58,6 +59,7 @@ trait StartsCardCheckout
                 purpose: $purpose,
                 amountCents: $amountCents,
                 email: $email,
+                customerName: $customerName,
                 description: $description,
                 returnUrl: route('payments.card.return', ['reference' => $reference]),
             ));
@@ -79,7 +81,9 @@ trait StartsCardCheckout
                 'payable_id' => $payableId,
                 'purpose' => $purpose,
                 'amount_cents' => $amountCents,
+                'public_token' => $response->publicToken,
                 'pay_url' => $response->payUrl,
+                'expires_at' => $response->expiresAt,
                 'status' => \App\Enums\CardCheckoutStatus::Pending->value,
                 'created_by_user_id' => auth()->id(),
             ],

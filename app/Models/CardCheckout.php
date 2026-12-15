@@ -39,7 +39,9 @@ class CardCheckout extends Model
         'purpose',
         'reference',
         'amount_cents',
+        'public_token',
         'pay_url',
+        'expires_at',
         'status',
         'paystack_reference',
         'paid_at',
@@ -50,6 +52,7 @@ class CardCheckout extends Model
     protected $casts = [
         'amount_cents' => 'integer',
         'status' => CardCheckoutStatus::class,
+        'expires_at' => 'immutable_datetime',
         'paid_at' => 'immutable_datetime',
         'settled_at' => 'immutable_datetime',
     ];

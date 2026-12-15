@@ -179,6 +179,7 @@ class MyRegistrations extends Component
             reference: $reg->paymentReference(),
             amountCents: $amountCents,
             email: (string) $user->email,
+            customerName: (string) ($reg->shooterName() ?: $user->name ?? 'PPRC member'),
             description: ($reg->event?->title ?? 'PPRC match').' · '.$reg->shooterName(),
         );
     }

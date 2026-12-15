@@ -24,10 +24,11 @@ return new class extends Migration
             // the morph target.
             $table->string('purpose'); // membership | match_entry | shop_order
 
-            // The club's reference sent to Shooting Sports — e.g. membership
-            // payment reference, registration payment reference, or shop
-            // order's eft_reference. Unique per PPRC because Shooting Sports
-            // keys the checkout off this plus their partner_site_id.
+            // The club's reference sent to Shooting Sports as `partner_reference`
+            // — e.g. membership payment reference, registration payment
+            // reference, or shop order's eft_reference. Unique per PPRC
+            // because Shooting Sports keys the checkout off this plus their
+            // partner_site_id.
             $table->string('reference')->unique();
 
             // Snapshot at the time the checkout was started. If the owed amount
@@ -35,15 +36,27 @@ return new class extends Migration
             // a mismatch instead of silently settling.
             $table->unsignedBigInteger('amount_cents');
 
+            // Shooting Sports' own opaque identifier for the checkout. This
+            // is the authoritative path segment on every follow-up GET; our
+            // own `reference` is only accepted as a cross-check query string.
+            // Nullable because we persist the row before the API returns.
+            $table->string('public_token')->nullable()->unique();
+
             // Returned by Shooting Sports when the checkout is created. Stored
             // so a member clicking "Pay by card" a second time inside the
-            // 24-hour window gets sent back to the same pay page instead of
+            // live window gets sent back to the same pay page instead of
             // generating a fresh token.
             $table->string('pay_url');
 
+            // When the SS checkout stops accepting payments. The reconcile
+            // command uses this to decide whether an in-doubt checkout is
+            // still worth polling or should be flipped to expired locally.
+            $table->timestampTz('expires_at')->nullable();
+
             // pending  → created, member hasn't paid yet
             // paid     → Shooting Sports confirmed the card charge
-            // expired  → Shooting Sports let the checkout expire (24 h)
+            // failed   → Paystack declined; SS fires partner_checkout.failed
+            // expired  → SS let the checkout expire (hourly job on their side)
             // mismatch → paid amount != owed amount, needs an admin
             $table->string('status')->default('pending');
 
