@@ -31,7 +31,7 @@ use Illuminate\Support\Facades\Mail;
 class SendMembershipRenewalReminders extends Command
 {
     protected $signature = 'members:send-renewal-reminders
-        {--before-days=30 : Send to active members whose expiry is within this many days from today.}
+        {--before-days= : Send to active members whose expiry is within this many days from today. Defaults to membership.renewal_due_days (60).}
         {--lapsed-days=180 : Send to expired members whose expiry was within this many days in the past.}
         {--throttle-days=14 : Skip a member if a reminder was sent in the last N days. Use 0 to disable.}
         {--email=* : Only send to these specific email addresses (bypasses status / window filters).}
@@ -44,7 +44,14 @@ class SendMembershipRenewalReminders extends Command
 
     public function handle(): int
     {
-        $beforeDays = max(1, (int) $this->option('before-days'));
+        // Default the look-ahead to membership.renewal_due_days so the "when
+        // can I renew" story is one number across the reminder mail, the
+        // portal CTA, and the admin dashboards. Explicit --before-days still
+        // wins for ad-hoc runs ("push one more at 14 days" and so on).
+        $beforeDaysOpt = $this->option('before-days');
+        $beforeDays = $beforeDaysOpt === null || $beforeDaysOpt === ''
+            ? max(1, (int) config('membership.renewal_due_days', 60))
+            : max(1, (int) $beforeDaysOpt);
         $lapsedDays = max(1, (int) $this->option('lapsed-days'));
         $throttleDays = max(0, (int) $this->option('throttle-days'));
         $emails = array_values(array_filter(array_map('strtolower', (array) $this->option('email'))));

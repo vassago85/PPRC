@@ -92,7 +92,19 @@ return [
     */
 
     // Active members inside this many days of expiry are "renewal due".
-    'renewal_due_days' => (int) env('MEMBERSHIP_RENEWAL_DUE_DAYS', 30),
+    //
+    // This drives three things that must agree so members aren't told
+    // conflicting stories about when "it's time":
+    //   * the Dashboard renewal CTA (`expiring_soon` state)
+    //   * the "Renewal due" count on the admin dashboards
+    //   * the default look-ahead on `members:send-renewal-reminders`
+    //
+    // Kept equal to `renewal_window_days` on purpose: if we tell a member
+    // their renewal stacks when they pay within 60 days of expiry, the
+    // reminder, dashboard nudge, and admin count should all open at the
+    // same point so nobody sees "renew now" earlier or later than the
+    // early-renewal window the backend actually honours.
+    'renewal_due_days' => (int) env('MEMBERSHIP_RENEWAL_DUE_DAYS', 60),
 
     // Expired this recently and still worth chasing back.
     'recently_lapsed_days' => (int) env('MEMBERSHIP_RECENTLY_LAPSED_DAYS', 60),

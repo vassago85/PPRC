@@ -29,7 +29,13 @@ class Dashboard extends Component
 {
     use WithFileUploads;
 
-    public ?int $renewIntoTypeId = null;
+    /**
+     * The type the member picked in the Join / Renew dropdown. Covers both
+     * the first-time "apply" path and the "renew" path — `renewIntoTypeId`
+     * was misleading when a brand-new member with no prior membership
+     * clicked the same control.
+     */
+    public ?int $selectedTypeId = null;
 
     public $proofUpload = null;
 
@@ -77,7 +83,8 @@ class Dashboard extends Component
             return true;
         }
 
-        if ($m->period_end && $m->period_end->diffInDays(now(), absolute: false) > -30) {
+        $window = (int) config('membership.renewal_due_days', 60);
+        if ($m->period_end && $m->period_end->diffInDays(now(), absolute: false) > -$window) {
             return true;
         }
 
@@ -86,7 +93,8 @@ class Dashboard extends Component
 
     /**
      * Granular renewal state for the portal UI:
-     *   - 'expiring_soon': active but within 30 days of period_end, no pending renewal
+     *   - 'expiring_soon': active but within membership.renewal_due_days of
+     *     period_end, with no pending renewal
      *   - 'pending_payment': renewal started, awaiting EFT
      *   - 'pending_approval': proof uploaded, admin must confirm
      *   - 'expired': membership lapsed, renew to continue
@@ -102,13 +110,41 @@ class Dashboard extends Component
             return 'none';
         }
 
+        $window = (int) config('membership.renewal_due_days', 60);
+
         return match (true) {
             $m->status === MembershipStatus::PendingApproval => 'pending_approval',
             $m->status === MembershipStatus::PendingPayment => 'pending_payment',
             in_array($m->status, [MembershipStatus::Expired, MembershipStatus::Cancelled]) => 'expired',
-            $m->status === MembershipStatus::Active && $m->period_end && $m->period_end->diffInDays(now(), absolute: false) > -30 => 'expiring_soon',
+            $m->status === MembershipStatus::Active && $m->period_end && $m->period_end->diffInDays(now(), absolute: false) > -$window => 'expiring_soon',
             default => 'active',
         };
+    }
+
+    /**
+     * When the current membership is still inside its paid period, this is the
+     * date the renewal's new period would start — i.e. the day after today's
+     * period_end. Shown in the renew CTA so members understand renewing early
+     * doesn't shorten their paid time.
+     *
+     * Returns null for members who have no membership, whose membership has
+     * already lapsed, or who are lifetime members (no period_end). In those
+     * cases the new period simply starts today, so no reassurance is needed.
+     */
+    #[Computed]
+    public function renewalStartsOn(): ?\Illuminate\Support\Carbon
+    {
+        $m = $this->membership;
+
+        if (! $m || ! $m->period_end) {
+            return null;
+        }
+
+        if ($m->period_end->lt(now()->startOfDay())) {
+            return null;
+        }
+
+        return $m->period_end->copy()->addDay();
     }
 
     #[Computed]
@@ -142,26 +178,61 @@ class Dashboard extends Component
             ->get();
     }
 
+    /**
+     * First-time join: the member has no current membership and is choosing
+     * a type for the first time. Internally still calls `RenewalService::renew`
+     * because the service already handles "no previous membership" correctly
+     * (start date = today), but keeping the methods separate lets the UI
+     * flash the right message ("application submitted" vs "renewal requested")
+     * and lets us slot in anything apply-only later without touching renew.
+     */
+    public function apply(RenewalService $renewal): void
+    {
+        $this->submitMembership($renewal, isRenewal: false);
+    }
+
+    /**
+     * Renew the existing membership into a chosen type. Separate entry point
+     * from apply() so the UI can show renewal-flavoured copy and so future
+     * renewal-only policies (e.g. "renewing members skip X") don't drift into
+     * the first-time path.
+     */
     public function renew(RenewalService $renewal): void
     {
-        $this->validate(['renewIntoTypeId' => ['required', 'exists:membership_types,id']]);
+        $this->submitMembership($renewal, isRenewal: true);
+    }
+
+    protected function submitMembership(RenewalService $renewal, bool $isRenewal): void
+    {
+        $this->validate(['selectedTypeId' => ['required', 'exists:membership_types,id']]);
 
         $member = $this->member;
-        abort_unless($member, 403);
+
+        // A user account that has never been linked to a Member profile
+        // (admin/staff seed accounts, imported-but-unresolved users) has
+        // nothing to attach a Membership to. Surface it instead of 403ing
+        // so the UI can explain, and so Developer / tester accounts don't
+        // see a bare permission-denied page.
+        if (! $member) {
+            session()->flash('flash_error', 'Your account doesn\'t have a member profile yet. Contact the club to get one set up.');
+            return;
+        }
 
         if (in_array($this->membership?->status, [MembershipStatus::PendingPayment, MembershipStatus::PendingApproval], true)) {
             session()->flash('flash_error', 'You already have a pending membership — complete the current process first.');
             return;
         }
 
-        $type = MembershipType::findOrFail($this->renewIntoTypeId);
+        $type = MembershipType::findOrFail($this->selectedTypeId);
         $source = $this->via === 'reminder' ? RenewalSource::Reminder : RenewalSource::MemberInitiated;
         $renewal->renew($member, $type, source: $source);
 
-        $this->renewIntoTypeId = null;
+        $this->selectedTypeId = null;
         $this->via = null;
         unset($this->membership, $this->pendingPayment, $this->needsRenewal, $this->renewalState);
-        session()->flash('flash', 'Membership requested — see your payment details below.');
+        session()->flash('flash', $isRenewal
+            ? 'Renewal requested — see your payment details below.'
+            : 'Application submitted — see your payment details below.');
     }
 
     public function uploadProof(int $paymentId): void

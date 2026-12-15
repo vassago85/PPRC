@@ -29,8 +29,8 @@
                     <h3 class="font-semibold text-white">Pick a membership</h3>
                 </div>
                 <p class="mt-3 text-sm text-slate-400">
-                    Full member, junior, or sub-member — tiers and pricing are visible in the portal once you're
-                    signed in.
+                    Full membership or a pensioner rate for yourself. Juniors and a spouse can be linked to
+                    your account once you're joined up — see the tiers below.
                 </p>
             </x-site.card>
 
@@ -47,9 +47,66 @@
         </div>
 
         <div class="mt-12 flex flex-col items-start gap-3 sm:flex-row sm:items-center">
-            <x-site.button :href="url('/register')">Start my application</x-site.button>
+            <x-site.button :href="url('/register')" data-testid="membership-start-cta">Start my application</x-site.button>
             <x-site.button :href="url('/login')" variant="secondary">Sign in to the portal</x-site.button>
             <p class="text-sm text-slate-500 sm:ml-3">Already a member? Sign in to renew or update your details.</p>
+        </div>
+    </x-site.section>
+
+    @if ($types->isNotEmpty())
+        {{-- Live tier prices pulled from the same source the portal uses, so
+             prospects see the real numbers before they register. Keeps the
+             "what does this cost?" question from being a signup-wall. --}}
+        <x-site.section padding="default">
+            <x-site.eyebrow>Tiers</x-site.eyebrow>
+            <h2 class="mt-3 text-2xl font-semibold tracking-tight text-white sm:text-3xl">Membership options</h2>
+            <p class="mt-3 max-w-2xl text-slate-300">
+                Prices below are the current annual subscription. Juniors and spouses
+                linked to a paid-up adult member may qualify for a reduced or free sub-membership.
+            </p>
+
+            <div class="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                @foreach ($types as $type)
+                    <x-site.card padding="lg">
+                        <div class="flex items-baseline justify-between gap-3">
+                            <h3 class="text-base font-semibold text-white">{{ $type->name }}</h3>
+                            <span class="text-right text-lg font-bold text-white">
+                                @if ((int) $type->price_cents === 0)
+                                    Free
+                                @else
+                                    R {{ number_format($type->price_cents / 100, 2) }}
+                                @endif
+                            </span>
+                        </div>
+                        @if ($type->description)
+                            <p class="mt-2 text-sm text-slate-400">{{ $type->description }}</p>
+                        @endif
+                        @if ($type->duration_months > 0)
+                            <p class="mt-3 text-xs text-slate-500">
+                                {{ $type->duration_months === 12 ? 'Annual' : $type->duration_months.' months' }}
+                            </p>
+                        @else
+                            <p class="mt-3 text-xs text-slate-500">No expiry</p>
+                        @endif
+                    </x-site.card>
+                @endforeach
+            </div>
+
+            <p class="mt-6 text-xs text-slate-500">
+                Prices are set by the committee and may change between seasons.
+            </p>
+        </x-site.section>
+    @endif
+
+    <x-site.section tone="muted" padding="default">
+        <x-site.eyebrow>Already a member?</x-site.eyebrow>
+        <h2 class="mt-3 text-2xl font-semibold tracking-tight text-white sm:text-3xl">Renewing is a one-page job.</h2>
+        <p class="mt-3 max-w-2xl text-slate-300">
+            Sign in to the member portal, hit "Renew" on your dashboard, and pay by EFT. You can renew up to 60 days before your membership expires — your new year stacks on top of what's left, so you never lose paid time.
+        </p>
+        <div class="mt-6 flex flex-col items-start gap-3 sm:flex-row sm:items-center">
+            <x-site.button :href="route('portal.dashboard')">Sign in &amp; renew</x-site.button>
+            <p class="text-sm text-slate-500 sm:ml-3">We'll also email you a reminder when your renewal window opens.</p>
         </div>
     </x-site.section>
 

@@ -6,6 +6,7 @@ use App\Actions\Fortify\CreateNewUser;
 use App\Actions\Fortify\ResetUserPassword;
 use App\Actions\Fortify\UpdateUserPassword;
 use App\Actions\Fortify\UpdateUserProfileInformation;
+use Illuminate\Auth\Middleware\RedirectIfAuthenticated;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
@@ -32,6 +33,16 @@ class FortifyServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        // Fortify's register/login routes are wrapped in the `guest` alias,
+        // which is Laravel's RedirectIfAuthenticated middleware. Out of the
+        // box that bounces authenticated users to a route named `dashboard`
+        // or `home`, falling back to `/`. We have a public `home` route for
+        // the brochure site, so a member who signed up, verified, closed the
+        // tab, and later clicked "Join PPRC" landed on the marketing page
+        // with no clue what happened. Members belong in the portal; redirect
+        // there instead.
+        RedirectIfAuthenticated::redirectUsing(fn () => route('portal.dashboard'));
+
         Fortify::createUsersUsing(CreateNewUser::class);
         Fortify::updateUserProfileInformationUsing(UpdateUserProfileInformation::class);
         Fortify::updateUserPasswordsUsing(UpdateUserPassword::class);

@@ -83,7 +83,7 @@
 
             {{-- Renewal CTA: expired or expiring soon --}}
             @elseif ($this->renewalState === 'expired' || $this->renewalState === 'expiring_soon')
-                <div class="mt-6 rounded-xl border border-white/10 bg-white/[0.03] p-5">
+                <div id="renew" class="mt-6 rounded-xl border border-white/10 bg-white/[0.03] p-5 scroll-mt-24" data-testid="membership-picker">
                     <p class="text-sm font-semibold">
                         @if ($this->renewalState === 'expired')
                             Your membership has expired — renew to continue.
@@ -91,43 +91,66 @@
                             Your membership expires soon — renew now to avoid a lapse.
                         @endif
                     </p>
+                    @if ($this->renewalStartsOn)
+                        <p class="mt-1.5 text-xs text-slate-400">
+                            Renew now and your new membership year starts on
+                            <span class="font-medium text-slate-200">{{ $this->renewalStartsOn->format('d M Y') }}</span>
+                            — you won't lose any paid time.
+                        </p>
+                    @endif
                     <div class="mt-3 flex flex-col sm:flex-row sm:items-end gap-3">
-                        <select wire:model="renewIntoTypeId"
+                        <select wire:model="selectedTypeId" data-testid="membership-type-select"
                             class="flex-1 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-white/20 focus:outline-none focus:ring-1 focus:ring-white/20">
                             <option value="">Choose type...</option>
                             @foreach ($this->types as $t)
                                 <option value="{{ $t->id }}">{{ $t->name }} — R {{ number_format($t->price_cents / 100, 2) }}</option>
                             @endforeach
                         </select>
-                        <button type="button" wire:click="renew" wire:loading.attr="disabled"
+                        <button type="button" wire:click="renew" wire:loading.attr="disabled" data-testid="membership-submit"
                             class="inline-flex items-center gap-2 rounded-lg bg-white px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-slate-200 disabled:opacity-50">
                             <span wire:loading.remove wire:target="renew">Renew now</span>
                             <span wire:loading wire:target="renew" class="h-4 w-4 animate-spin rounded-full border-2 border-slate-950/30 border-t-slate-950"></span>
                         </button>
                     </div>
-                    @error('renewIntoTypeId') <p class="mt-2 text-xs text-red-400">{{ $message }}</p> @enderror
+                    @error('selectedTypeId') <p class="mt-2 text-xs text-red-400">{{ $message }}</p> @enderror
                 </div>
             @endif
 
         @else
             {{-- No membership at all --}}
-            <p class="text-xs font-medium uppercase tracking-wider text-slate-500">Membership</p>
-            <p class="mt-2 text-sm text-slate-400">You don't have a membership yet.</p>
-            <div class="mt-4 flex flex-col sm:flex-row sm:items-end gap-3">
-                <select wire:model="renewIntoTypeId"
-                    class="flex-1 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white focus:border-white/20 focus:outline-none focus:ring-1 focus:ring-white/20">
-                    <option value="">Choose a membership...</option>
-                    @foreach ($this->types as $t)
-                        <option value="{{ $t->id }}">{{ $t->name }} — R {{ number_format($t->price_cents / 100, 2) }}</option>
-                    @endforeach
-                </select>
-                <button type="button" wire:click="renew" wire:loading.attr="disabled"
-                    class="inline-flex items-center gap-2 rounded-lg bg-white px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-slate-200 disabled:opacity-50">
-                    <span wire:loading.remove wire:target="renew">Join now</span>
-                    <span wire:loading wire:target="renew" class="h-4 w-4 animate-spin rounded-full border-2 border-slate-950/30 border-t-slate-950"></span>
-                </button>
-            </div>
-            @error('renewIntoTypeId') <p class="mt-2 text-xs text-red-400">{{ $message }}</p> @enderror
+            @if (! $this->member)
+                {{-- User account exists but no Member row. Admin/staff seed
+                     accounts, or a signup where member creation failed.
+                     Can't apply from here; point them at a human. --}}
+                <p class="text-xs font-medium uppercase tracking-wider text-slate-500">Membership</p>
+                <p class="mt-2 text-sm text-slate-400">
+                    Your account isn't linked to a member profile yet. The club can set that up for you.
+                </p>
+                <div class="mt-4">
+                    <a href="{{ route('contact') }}" data-testid="contact-club-link"
+                       class="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-white/5 px-4 py-2 text-sm font-semibold text-white transition hover:bg-white/10">
+                        Contact the club →
+                    </a>
+                </div>
+            @else
+                <p class="text-xs font-medium uppercase tracking-wider text-slate-500">Membership</p>
+                <p class="mt-2 text-sm text-slate-400">You don't have a membership yet.</p>
+                <div id="renew" class="mt-4 flex flex-col sm:flex-row sm:items-end gap-3 scroll-mt-24" data-testid="membership-picker">
+                    <select wire:model="selectedTypeId" data-testid="membership-type-select"
+                        class="flex-1 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white focus:border-white/20 focus:outline-none focus:ring-1 focus:ring-white/20">
+                        <option value="">Choose a membership...</option>
+                        @foreach ($this->types as $t)
+                            <option value="{{ $t->id }}">{{ $t->name }} — R {{ number_format($t->price_cents / 100, 2) }}</option>
+                        @endforeach
+                    </select>
+                    <button type="button" wire:click="apply" wire:loading.attr="disabled" data-testid="membership-submit"
+                        class="inline-flex items-center gap-2 rounded-lg bg-white px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-slate-200 disabled:opacity-50">
+                        <span wire:loading.remove wire:target="apply">Join now</span>
+                        <span wire:loading wire:target="apply" class="h-4 w-4 animate-spin rounded-full border-2 border-slate-950/30 border-t-slate-950"></span>
+                    </button>
+                </div>
+                @error('selectedTypeId') <p class="mt-2 text-xs text-red-400">{{ $message }}</p> @enderror
+            @endif
         @endif
     </section>
 

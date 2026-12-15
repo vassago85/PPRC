@@ -49,7 +49,11 @@ class MembershipRenewalReminderMail extends Mailable
                 'variant'     => $this->variant,
                 'days'        => $this->days,
                 'expiryDate'  => $this->member->expiry_date,
-                'renewUrl'    => url('/portal/membership?via=reminder'),
+                // Jump straight to the renewal CTA on the dashboard. `via=reminder`
+                // tags the resulting Membership row with RenewalSource::Reminder so
+                // we can measure how many renewals come off these emails; `#renew`
+                // scrolls the member past the greeting straight to the action.
+                'renewUrl'    => url('/portal?via=reminder#renew'),
                 'cancelUrl'   => $this->cancelUrl(),
             ],
         );

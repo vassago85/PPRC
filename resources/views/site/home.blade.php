@@ -81,7 +81,7 @@
                     </div>
 
                     <div class="mt-8 flex flex-col gap-3 sm:mt-10 sm:flex-row">
-                        <a href="{{ url('/register') }}"
+                        <a href="{{ url('/register') }}" data-testid="home-join-cta"
                            class="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-brand-500 px-6 py-3.5 font-semibold tracking-tight text-white shadow-lg shadow-brand-600/30 transition hover:bg-brand-400 motion-safe:active:scale-[0.98] sm:w-auto">
                             Join PPRC
                             <svg class="size-4" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">

@@ -132,13 +132,53 @@
                 <input type="text" name="website" value="" autocomplete="off" tabindex="-1" />
             </div>
 
-            {{-- Cloudflare Turnstile --}}
+            {{-- Cloudflare Turnstile. Labelled + error-handled so a member
+                 who sees the challenge spinning (or sees it error out on a
+                 flaky connection) knows what to do. The `cf-turnstile` div
+                 ships with a callback hook on the window object. --}}
             @if (config('services.turnstile.site_key'))
-                <div class="cf-turnstile" data-sitekey="{{ config('services.turnstile.site_key') }}" data-theme="dark"></div>
+                <div
+                    x-data="{ state: 'loading' }"
+                    @turnstile-ok.window="state = 'ok'"
+                    @turnstile-error.window="state = 'error'"
+                    @turnstile-expired.window="state = 'loading'"
+                    class="space-y-2"
+                >
+                    <div
+                        class="cf-turnstile"
+                        data-sitekey="{{ config('services.turnstile.site_key') }}"
+                        data-theme="dark"
+                        data-callback="onTurnstileOk"
+                        data-error-callback="onTurnstileError"
+                        data-expired-callback="onTurnstileExpired"
+                    ></div>
+                    <p x-show="state === 'loading'" class="text-xs text-slate-400">
+                        Please wait a moment for the security check to complete.
+                    </p>
+                    <p x-show="state === 'error'" x-cloak class="text-xs text-red-300">
+                        The security check couldn't complete. Reload the page and try again.
+                        If this keeps happening, email
+                        <a href="mailto:membership@pretoriaprc.co.za" class="underline">membership@pretoriaprc.co.za</a>.
+                    </p>
+                </div>
+                <script>
+                    // Bridge Turnstile's global callbacks onto window events so
+                    // Alpine (scoped to the x-data block above) can react to
+                    // them without needing to share a component instance.
+                    window.onTurnstileOk = function () {
+                        window.dispatchEvent(new CustomEvent('turnstile-ok'));
+                    };
+                    window.onTurnstileError = function () {
+                        window.dispatchEvent(new CustomEvent('turnstile-error'));
+                    };
+                    window.onTurnstileExpired = function () {
+                        window.dispatchEvent(new CustomEvent('turnstile-expired'));
+                    };
+                </script>
                 <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
             @endif
 
-            <x-site.button type="submit" size="lg" fullWidth>Create account</x-site.button>
+            <x-site.button type="submit" size="lg" fullWidth data-testid="register-submit">Create account</x-site.button>
         </form>
     </div>
 

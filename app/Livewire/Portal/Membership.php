@@ -10,17 +10,14 @@ use App\Models\Member;
 use App\Models\Membership as MembershipModel;
 use App\Models\MembershipPayment;
 use App\Models\MembershipType;
-use App\Services\Membership\MembershipIssuer;
 use App\Services\Membership\MembershipTypeService;
 use App\Services\Membership\PaymentReferenceGenerator;
 use App\Services\Membership\RenewalService;
 use App\Services\Membership\SubMemberRegistrar;
-use Illuminate\Support\Carbon;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Title;
-use Livewire\Attributes\Url;
 use Livewire\Component;
 use Livewire\WithFileUploads;
 
@@ -30,12 +27,14 @@ class Membership extends Component
 {
     use WithFileUploads;
 
-    public ?int $renewIntoTypeId = null;
-
     public $proofUpload = null;
 
-    #[Url(as: 'via', keep: false)]
-    public ?string $via = null;
+    /**
+     * The type the member picked in the Join / Renew dropdown. Same name as
+     * on the Dashboard component so the two pickers behave identically for
+     * the smoke test and for members who happen to open either page first.
+     */
+    public ?int $selectedTypeId = null;
 
     /** null | 'junior' | 'spouse' — controls which inline family form is open. */
     public ?string $familyForm = null;
@@ -65,6 +64,10 @@ class Membership extends Component
         return $this->member()?->currentMembership();
     }
 
+    /**
+     * Types shown in the Join / Renew dropdown. Mirrors Dashboard::types()
+     * so both pages advertise the same catalogue.
+     */
     #[Computed]
     public function types()
     {
@@ -283,26 +286,49 @@ class Membership extends Component
         $this->resetFamilyForm();
     }
 
+    /**
+     * First-time join from this page — same semantics as Dashboard::apply().
+     * Kept on this component so a member who lands here directly (e.g. after
+     * verifying their email) can start their application without a second
+     * hop to the dashboard.
+     */
+    public function apply(RenewalService $renewal): void
+    {
+        $this->submitMembership($renewal, isRenewal: false);
+    }
+
+    /**
+     * Renew from this page — mirrors Dashboard::renew().
+     */
     public function renew(RenewalService $renewal): void
     {
-        $this->validate(['renewIntoTypeId' => ['required', 'exists:membership_types,id']]);
+        $this->submitMembership($renewal, isRenewal: true);
+    }
+
+    protected function submitMembership(RenewalService $renewal, bool $isRenewal): void
+    {
+        $this->validate(['selectedTypeId' => ['required', 'exists:membership_types,id']]);
 
         $member = $this->member();
-        abort_unless($member, 403);
 
-        if (in_array($this->current()?->status, [MembershipStatus::PendingPayment, MembershipStatus::PendingApproval], true)) {
-            session()->flash('flash', 'You already have a pending membership. Complete the current process first.');
+        if (! $member) {
+            session()->flash('flash_error', 'Your account doesn\'t have a member profile yet. Contact the club to get one set up.');
             return;
         }
 
-        $type = MembershipType::findOrFail($this->renewIntoTypeId);
-        $source = $this->via === 'reminder' ? RenewalSource::Reminder : RenewalSource::MemberInitiated;
-        $renewal->renew($member, $type, source: $source);
+        if (in_array($this->current()?->status, [MembershipStatus::PendingPayment, MembershipStatus::PendingApproval], true)) {
+            session()->flash('flash_error', 'You already have a pending membership — complete the current process first.');
+            return;
+        }
 
-        $this->renewIntoTypeId = null;
-        $this->via = null;
-        unset($this->current);
-        session()->flash('flash', 'Membership requested — your banking details and reference are below.');
+        $type = MembershipType::findOrFail($this->selectedTypeId);
+        $renewal->renew($member, $type, source: RenewalSource::MemberInitiated);
+
+        $this->selectedTypeId = null;
+        unset($this->current, $this->history);
+        session()->flash('flash', $isRenewal
+            ? 'Renewal requested — your banking details and reference are below.'
+            : 'Application submitted — your banking details and reference are below.');
     }
 
     public function startEftPayment(int $membershipId): void

@@ -19,8 +19,18 @@
         <div class="rounded-2xl border border-amber-500/20 bg-amber-500/5 p-6">
             <h2 class="font-semibold text-amber-300">Profile incomplete</h2>
             <p class="mt-1 text-sm text-slate-300">
-                You don't have a member profile yet. Contact the club to be added, or complete registration.
+                Your account isn't linked to a member profile yet. The club can set that up for you — it usually takes one email.
             </p>
+            <div class="mt-4 flex flex-wrap gap-3">
+                <a href="{{ route('contact') }}" data-testid="contact-club-link"
+                   class="inline-flex items-center gap-2 rounded-lg bg-white px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-slate-200">
+                    Contact the club →
+                </a>
+                <a href="{{ route('portal.dashboard') }}"
+                   class="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-white/5 px-4 py-2 text-sm font-semibold text-white transition hover:bg-white/10">
+                    Back to dashboard
+                </a>
+            </div>
         </div>
     @else
         {{-- Current membership --}}
@@ -138,27 +148,89 @@
             </section>
         @endif
 
-        {{-- Renew / upgrade --}}
-        <section class="rounded-2xl border border-white/10 bg-white/[0.03] p-6">
-            <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-500">Renew / upgrade</h2>
-            <div class="mt-4 flex flex-col sm:flex-row sm:items-end gap-3">
-                <div class="flex-1">
-                    <label class="block text-sm text-slate-400">Membership type</label>
-                    <select wire:model="renewIntoTypeId"
-                        class="mt-1 block w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white focus:border-white/20 focus:outline-none focus:ring-1 focus:ring-white/20">
-                        <option value="">Choose...</option>
-                        @foreach ($this->types as $t)
-                            <option value="{{ $t->id }}">{{ $t->name }} — R {{ number_format($t->price_cents / 100, 2) }}</option>
-                        @endforeach
-                    </select>
+        {{-- Join / renew / upgrade. Same picker as on the dashboard — a
+             member who lands here directly (e.g. straight from the "email
+             verified" redirect) shouldn't have to hop pages to start their
+             application. Both pages wire into the same RenewalService. --}}
+        @php
+            $current = $this->current;
+            $isPending = $current && in_array($current->status, [
+                App\Enums\MembershipStatus::PendingPayment,
+                App\Enums\MembershipStatus::PendingApproval,
+            ], true);
+            $hasPeriodEnd = $current && $current->period_end;
+            $daysToExpiry = $hasPeriodEnd ? now()->startOfDay()->diffInDays($current->period_end, false) : null;
+            $renewalWindow = (int) config('membership.renewal_due_days', 60);
+            $withinWindow = $daysToExpiry !== null && $daysToExpiry <= $renewalWindow;
+            $stacksFrom = $hasPeriodEnd && $current->period_end->gte(now()->startOfDay())
+                ? $current->period_end->copy()->addDay()
+                : null;
+            $hasNoMembership = $current === null;
+            $isLapsed = $current && $current->period_end && $current->period_end->lt(now()->startOfDay());
+            $showPicker = ! $isPending && ($hasNoMembership || $isLapsed || $withinWindow);
+            $isRenewal = ! $hasNoMembership;
+            $headerText = $hasNoMembership ? 'Choose a membership' : 'Renew / upgrade';
+        @endphp
+        <section class="rounded-2xl border border-white/10 bg-white/[0.03] p-6" data-testid="membership-section">
+            <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-500">{{ $headerText }}</h2>
+
+            @if ($isPending)
+                <p class="mt-2 text-sm text-slate-300">
+                    You already have a membership request in progress — see the Current membership section above for the next step.
+                </p>
+            @elseif ($current && ! $hasPeriodEnd)
+                <p class="mt-2 text-sm text-slate-400">
+                    Your membership doesn't expire — nothing to renew.
+                </p>
+            @elseif ($showPicker)
+                <p class="mt-2 text-sm text-slate-400">
+                    @if ($hasNoMembership)
+                        Pick a membership to get started. You'll get your banking details and a reference straight after.
+                    @elseif ($isLapsed)
+                        Your membership lapsed on {{ $current->period_end->format('d M Y') }}. Pick a type to renew.
+                    @else
+                        Your membership expires on {{ $current->period_end->format('d M Y') }} ({{ (int) $daysToExpiry }} day{{ (int) $daysToExpiry === 1 ? '' : 's' }} from today).
+                        @if ($stacksFrom)
+                            Renew now and your new year starts on <span class="font-medium text-slate-200">{{ $stacksFrom->format('d M Y') }}</span> — you won't lose paid time.
+                        @endif
+                    @endif
+                </p>
+                <div id="renew" data-testid="membership-picker" class="mt-4 flex flex-col sm:flex-row sm:items-end gap-3 scroll-mt-24">
+                    <div class="flex-1">
+                        <label class="block text-xs font-medium uppercase tracking-wider text-slate-500">Membership type</label>
+                        <select wire:model="selectedTypeId" data-testid="membership-type-select"
+                            class="mt-1 block w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white focus:border-white/20 focus:outline-none focus:ring-1 focus:ring-white/20">
+                            <option value="">Choose...</option>
+                            @foreach ($this->types as $t)
+                                <option value="{{ $t->id }}">{{ $t->name }} — R {{ number_format($t->price_cents / 100, 2) }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <button type="button"
+                        wire:click="{{ $isRenewal ? 'renew' : 'apply' }}"
+                        wire:loading.attr="disabled"
+                        wire:target="{{ $isRenewal ? 'renew' : 'apply' }}"
+                        data-testid="membership-submit"
+                        class="inline-flex items-center gap-2 rounded-lg bg-white px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-slate-200 disabled:opacity-50">
+                        <span wire:loading.remove wire:target="{{ $isRenewal ? 'renew' : 'apply' }}">
+                            @if ($hasNoMembership)
+                                Apply for membership
+                            @elseif ($isLapsed)
+                                Renew now
+                            @else
+                                Renew membership
+                            @endif
+                        </span>
+                        <span wire:loading wire:target="{{ $isRenewal ? 'renew' : 'apply' }}"
+                              class="h-4 w-4 animate-spin rounded-full border-2 border-slate-950/30 border-t-slate-950"></span>
+                    </button>
                 </div>
-                <button type="button" wire:click="renew" wire:loading.attr="disabled"
-                    class="inline-flex items-center gap-2 rounded-lg bg-white px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-slate-200 disabled:opacity-50">
-                    <span wire:loading.remove wire:target="renew">Request membership</span>
-                    <span wire:loading wire:target="renew" class="h-4 w-4 animate-spin rounded-full border-2 border-slate-950/30 border-t-slate-950"></span>
-                </button>
-            </div>
-            @error('renewIntoTypeId') <p class="mt-2 text-xs text-red-400">{{ $message }}</p> @enderror
+                @error('selectedTypeId') <p class="mt-2 text-xs text-red-400">{{ $message }}</p> @enderror
+            @else
+                <p class="mt-2 text-sm text-slate-400">
+                    Your membership is current. You can renew up to {{ $renewalWindow }} days before it expires — the option will appear here when the window opens.
+                </p>
+            @endif
         </section>
 
         {{-- Family (juniors + spouse) --}}
