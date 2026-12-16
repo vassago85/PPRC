@@ -7,25 +7,26 @@ use App\Enums\MembershipStatus;
 use App\Enums\PaymentProvider;
 use App\Enums\PaymentStatus;
 use App\Enums\ShopOrderStatus;
+use App\Enums\ShopRunStatus;
 use App\Livewire\Portal\Dashboard;
 use App\Livewire\Portal\MyRegistrations;
-use App\Livewire\Portal\ShopCheckout;
 use App\Models\CardCheckout;
 use App\Models\Event;
 use App\Models\EventRegistration;
+use App\Models\MatchFormat;
 use App\Models\Member;
 use App\Models\Membership;
 use App\Models\MembershipPayment;
 use App\Models\MembershipType;
 use App\Models\ShopOrder;
 use App\Models\ShopRun;
-use App\Models\User;
 use App\Services\Payments\CardPaymentSettler;
+use App\Services\Payments\SettleResult;
+use App\Services\Payments\ShootingSports\CardCheckoutRequest;
 use App\Services\Payments\ShootingSports\CardPaymentsUnavailable;
 use App\Services\Payments\ShootingSports\ShootingSportsGateway;
-use App\Services\Payments\SettleResult;
 use Carbon\CarbonImmutable;
-use Illuminate\Http\Client\RequestException;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
@@ -112,7 +113,7 @@ it('signs createCheckout requests with SS field names and parses public_token ba
     ]);
 
     $response = app(ShootingSportsGateway::class)->createCheckout(
-        new App\Services\Payments\ShootingSports\CardCheckoutRequest(
+        new CardCheckoutRequest(
             reference: 'PPRC-TEST-1',
             purpose: 'membership',
             amountCents: 95000,
@@ -158,7 +159,7 @@ it('throws CardPaymentsUnavailable when the gateway is not configured', function
     cfgShootingSportsOff();
 
     app(ShootingSportsGateway::class)->createCheckout(
-        new App\Services\Payments\ShootingSports\CardCheckoutRequest(
+        new CardCheckoutRequest(
             reference: 'PPRC-TEST-X',
             purpose: 'membership',
             amountCents: 100,
@@ -180,7 +181,7 @@ it('surfaces payee_not_ready as CardPaymentsUnavailable', function () {
     ]);
 
     app(ShootingSportsGateway::class)->createCheckout(
-        new App\Services\Payments\ShootingSports\CardCheckoutRequest(
+        new CardCheckoutRequest(
             reference: 'PPRC-TEST-2',
             purpose: 'membership',
             amountCents: 95000,
@@ -345,9 +346,10 @@ function signedWebhookPayload(array $body, string $secret, ?int $ts = null): arr
 {
     $json = json_encode($body, JSON_THROW_ON_ERROR);
     $ts ??= time();
-    // HMAC body is "{ts}\n{raw_body}" — same recipe as outbound in the
-    // gateway, with webhook_secret as the key for SS → PPRC direction.
-    $sig = hash_hmac('sha256', $ts."\n".$json, $secret);
+    // HMAC body is "{ts}.{raw_body}" — matches
+    // App\Services\Partners\PartnerSignature::compute() on the Shooting
+    // Sports side, with webhook_secret as the key for SS → PPRC direction.
+    $sig = hash_hmac('sha256', $ts.'.'.$json, $secret);
 
     return [
         'headers' => [
@@ -366,8 +368,8 @@ it('rejects a webhook with a wrong signature', function () {
 
     $payload = signedWebhookPayload([
         'event' => 'partner_checkout.paid',
-        'partner_reference' => 'PPRC-X',
-        'amount' => 100,
+        'reference' => 'PPRC-X',
+        'amount_cents' => 100,
     ], 'wrong-secret');
 
     $this->call(
@@ -383,8 +385,8 @@ it('rejects a webhook with a stale timestamp', function () {
 
     $payload = signedWebhookPayload([
         'event' => 'partner_checkout.paid',
-        'partner_reference' => 'PPRC-X',
-        'amount' => 100,
+        'reference' => 'PPRC-X',
+        'amount_cents' => 100,
     ], 'pprc-webhook-secret', ts: time() - 3600);
 
     $this->call(
@@ -400,8 +402,8 @@ it('rejects a webhook for an unknown reference (SS stops retrying)', function ()
 
     $payload = signedWebhookPayload([
         'event' => 'partner_checkout.paid',
-        'partner_reference' => 'PPRC-UNKNOWN',
-        'amount' => 100,
+        'reference' => 'PPRC-UNKNOWN',
+        'amount_cents' => 100,
         'paystack_reference' => 'ssp_abc',
         'paid_at' => now()->toIso8601String(),
     ], 'pprc-webhook-secret');
@@ -435,9 +437,9 @@ it('settles a membership payment via the webhook and is idempotent on replay', f
     $payload = signedWebhookPayload([
         'event' => 'partner_checkout.paid',
         'public_token' => 'ssp_tok_mem',
-        'partner_reference' => $payment->reference,
+        'reference' => $payment->reference,
         'paystack_reference' => 'ssp_card_1',
-        'amount' => 95000,
+        'amount_cents' => 95000,
         'currency' => 'ZAR',
         'paid_at' => now()->toIso8601String(),
     ], 'pprc-webhook-secret');
@@ -490,7 +492,7 @@ it('flips the checkout to Failed on a partner_checkout.failed webhook without to
     $payload = signedWebhookPayload([
         'event' => 'partner_checkout.failed',
         'public_token' => 'ssp_tok_fail',
-        'partner_reference' => $payment->reference,
+        'reference' => $payment->reference,
         'reason' => 'declined_by_issuer',
     ], 'pprc-webhook-secret');
 
@@ -528,7 +530,7 @@ it('flips the checkout to Expired on a partner_checkout.expired webhook', functi
     $payload = signedWebhookPayload([
         'event' => 'partner_checkout.expired',
         'public_token' => 'ssp_tok_exp',
-        'partner_reference' => $payment->reference,
+        'reference' => $payment->reference,
     ], 'pprc-webhook-secret');
 
     $this->call(
@@ -563,7 +565,7 @@ it('does not demote a Paid checkout if a failed webhook arrives late', function 
     $payload = signedWebhookPayload([
         'event' => 'partner_checkout.failed',
         'public_token' => 'ssp_tok_race',
-        'partner_reference' => $payment->reference,
+        'reference' => $payment->reference,
     ], 'pprc-webhook-secret');
 
     $this->call(
@@ -584,7 +586,7 @@ it('does not demote a Paid checkout if a failed webhook arrives late', function 
 it('settles a match-entry card payment with Card method and confirmation email', function () {
     [$user, $member] = pprcUserWithMember();
 
-    $format = \App\Models\MatchFormat::create([
+    $format = MatchFormat::create([
         'slug' => 'card-test-fmt-'.Str::random(5),
         'name' => 'Card Test Format',
         'short_name' => 'CTF',
@@ -636,7 +638,7 @@ it('settles a shop order card payment and marks it Paid', function () {
     $run = ShopRun::create([
         'title' => 'Card test run',
         'slug' => 'card-test-run-'.Str::random(6),
-        'status' => \App\Enums\ShopRunStatus::Open,
+        'status' => ShopRunStatus::Open,
         'preview_visible' => true,
         'orders_open_at' => now()->subDay(),
         'orders_close_at' => now()->addDay(),
@@ -983,7 +985,7 @@ it('refuses to accept an EFT proof upload when the EFT toggle is off (server-sid
     // Prime proofUpload then try to call the action. The guard should return
     // early without touching the membership or the payment row.
     Livewire::test(Dashboard::class)
-        ->set('proofUpload', \Illuminate\Http\UploadedFile::fake()->create('pop.pdf', 100, 'application/pdf'))
+        ->set('proofUpload', UploadedFile::fake()->create('pop.pdf', 100, 'application/pdf'))
         ->call('uploadProof', $payment->id);
 
     expect($payment->fresh()->status)->toBe(PaymentStatus::Pending);
@@ -1011,7 +1013,7 @@ it('hides EFT instructions on the match-registrations page when EFT is disabled'
 
     [$user, $member] = pprcUserWithMember();
 
-    $format = \App\Models\MatchFormat::create([
+    $format = MatchFormat::create([
         'slug' => 'eft-toggle-fmt-'.Str::random(5),
         'name' => 'EFT Toggle Format',
         'short_name' => 'ETF',
@@ -1049,7 +1051,7 @@ it('hides EFT instructions on the match-registrations page when EFT is disabled'
 it('settler no-ops cleanly on a PURPOSE_TEST checkout and still flips it to Paid', function () {
     cfgShootingSports();
 
-    [$user, ] = pprcUserWithMember();
+    [$user] = pprcUserWithMember();
 
     $checkout = CardCheckout::create([
         'payable_type' => null,
@@ -1084,7 +1086,7 @@ it('settler no-ops cleanly on a PURPOSE_TEST checkout and still flips it to Paid
 it('webhook end-to-end: PURPOSE_TEST row settles with no payable side-effects and is idempotent', function () {
     cfgShootingSports();
 
-    [$user, ] = pprcUserWithMember();
+    [$user] = pprcUserWithMember();
 
     $reference = 'PPRC-TEST-'.Str::random(8);
 
@@ -1103,9 +1105,9 @@ it('webhook end-to-end: PURPOSE_TEST row settles with no payable side-effects an
     $payload = signedWebhookPayload([
         'event' => 'partner_checkout.paid',
         'public_token' => 'ssp_tok_test_hook',
-        'partner_reference' => $reference,
+        'reference' => $reference,
         'paystack_reference' => 'ssp_card_test_hook',
-        'amount' => 1000,
+        'amount_cents' => 1000,
         'currency' => 'ZAR',
         'paid_at' => now()->toIso8601String(),
     ], 'pprc-webhook-secret');
@@ -1134,7 +1136,7 @@ it('webhook end-to-end: PURPOSE_TEST row settles with no payable side-effects an
 it('card return page renders "Payment received" for a settled test checkout', function () {
     cfgShootingSports();
 
-    [$user, ] = pprcUserWithMember();
+    [$user] = pprcUserWithMember();
 
     $reference = 'PPRC-TEST-RET-'.Str::random(6);
 
@@ -1160,4 +1162,3 @@ it('card return page renders "Payment received" for a settled test checkout', fu
         ->assertSee('R 10.00')
         ->assertSee('Back to site settings');
 });
-

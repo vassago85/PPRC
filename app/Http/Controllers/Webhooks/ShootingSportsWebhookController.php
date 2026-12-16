@@ -45,8 +45,7 @@ class ShootingSportsWebhookController extends Controller
 {
     public function __construct(
         protected CardPaymentSettler $settler,
-    ) {
-    }
+    ) {}
 
     public function __invoke(Request $request): Response
     {
@@ -83,11 +82,11 @@ class ShootingSportsWebhookController extends Controller
         }
 
         $event = (string) ($payload['event'] ?? '');
-        $reference = (string) ($payload['partner_reference'] ?? '');
+        $reference = (string) ($payload['reference'] ?? '');
         $publicToken = (string) ($payload['public_token'] ?? '');
 
         if ($reference === '' && $publicToken === '') {
-            Log::warning('ShootingSports webhook missing both partner_reference and public_token');
+            Log::warning('ShootingSports webhook missing both reference and public_token');
 
             return response('', 400);
         }
@@ -100,7 +99,7 @@ class ShootingSportsWebhookController extends Controller
             // reject so SS stops retrying), or a cross-environment mix-up.
             Log::warning('ShootingSports webhook for unknown checkout; rejecting', [
                 'event' => $event,
-                'partner_reference' => $reference,
+                'reference' => $reference,
                 'public_token' => $publicToken,
             ]);
 
@@ -151,7 +150,7 @@ class ShootingSportsWebhookController extends Controller
     {
         $result = $this->settler->settle(
             checkout: $checkout,
-            amountCents: (int) ($payload['amount'] ?? 0),
+            amountCents: (int) ($payload['amount_cents'] ?? 0),
             paystackReference: (string) ($payload['paystack_reference'] ?? ''),
             paidAt: CarbonImmutable::parse($payload['paid_at'] ?? now()),
         );
@@ -234,7 +233,9 @@ class ShootingSportsWebhookController extends Controller
 
     /**
      * Timestamp must be within 5 minutes — spec §signature-recipe.
-     * HMAC body separator is "\n" (not ".") per the SS contract.
+     * HMAC body separator is "." (not "\n") per the SS contract —
+     * matches App\Services\Partners\PartnerSignature::compute() on
+     * the Shooting Sports side.
      */
     protected function verifySignature(string $timestamp, string $signature, string $rawBody, string $secret): bool
     {
@@ -250,7 +251,7 @@ class ShootingSportsWebhookController extends Controller
             return false;
         }
 
-        $expected = hash_hmac('sha256', $timestamp."\n".$rawBody, $secret);
+        $expected = hash_hmac('sha256', $timestamp.'.'.$rawBody, $secret);
 
         return hash_equals($expected, $signature);
     }
