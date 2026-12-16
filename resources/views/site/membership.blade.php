@@ -1,6 +1,6 @@
 <x-site.layout
     title="Membership"
-    description="Join Pretoria Precision Rifle Club — register online, pay by EFT or Paystack, and start shooting PRS and PR22 matches."
+    description="Join Pretoria Precision Rifle Club — register online, pay by card through our Shooting Sports partner page, and start shooting PRS and PR22 matches."
 >
     <x-site.section padding="lg">
         <x-site.eyebrow>Membership</x-site.eyebrow>
@@ -40,8 +40,9 @@
                     <h3 class="font-semibold text-white">Pay &amp; get approved</h3>
                 </div>
                 <p class="mt-3 text-sm text-slate-400">
-                    Pay by bank EFT (with proof of payment uploaded) or by card via Paystack. A committee member
-                    approves and issues your membership number.
+                    Pay by card on our Shooting Sports partner page — the money lands in the PPRC account the same
+                    way an EFT would, and payment confirms within seconds so you're not waiting on an admin to match
+                    your proof of payment. A committee member approves your profile and issues your membership number.
                 </p>
             </x-site.card>
         </div>
@@ -102,7 +103,7 @@
         <x-site.eyebrow>Already a member?</x-site.eyebrow>
         <h2 class="mt-3 text-2xl font-semibold tracking-tight text-white sm:text-3xl">Renewing is a one-page job.</h2>
         <p class="mt-3 max-w-2xl text-slate-300">
-            Sign in to the member portal, hit "Renew" on your dashboard, and pay by EFT. You can renew up to 60 days before your membership expires — your new year stacks on top of what's left, so you never lose paid time.
+            Sign in to the member portal, hit "Renew" on your dashboard, and pay by card on our Shooting Sports partner page — renewal confirms in seconds, no proof-of-payment uploads to chase. You can renew up to 60 days before your membership expires; your new year stacks on top of what's left, so you never lose paid time.
         </p>
         <div class="mt-6 flex flex-col items-start gap-3 sm:flex-row sm:items-center">
             <x-site.button :href="route('portal.dashboard')">Sign in &amp; renew</x-site.button>

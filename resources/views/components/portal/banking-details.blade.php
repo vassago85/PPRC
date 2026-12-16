@@ -25,6 +25,17 @@
 @endphp
 
 <div class="{{ $panelClasses }}">
+    @if ($cardEnabled)
+        {{-- Switch-over notice. Shown above every payment panel while card
+             is live, so renewing members who remember the old EFT-only flow
+             spot the new partner-site button without having to read
+             everything below. --}}
+        <div class="rounded-lg border border-emerald-500/20 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-100">
+            <span class="font-semibold text-emerald-300">New:</span>
+            payments now settle instantly by card through our Shooting Sports partner page — no more proof-of-payment uploads for members who choose that option. The money still lands in the PPRC bank account.
+        </div>
+    @endif
+
     @if ($eftEnabled)
         <div class="flex items-center gap-2">
             <svg class="h-5 w-5 text-amber-400" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
