@@ -3,11 +3,12 @@
 namespace App\Filament\Admin\Resources\Members\Pages;
 
 use App\Enums\EventRegistrationStatus;
+use App\Enums\LifecycleStage;
 use App\Enums\MemberStanding;
 use App\Enums\PaymentStatus;
 use App\Filament\Admin\Actions\ResendMembershipPaymentRequestAction;
-use App\Filament\Admin\Resources\Members\MemberResource;
 use App\Filament\Admin\Resources\Memberships\MembershipResource;
+use App\Filament\Admin\Resources\People\PeopleResource;
 use App\Mail\MemberWelcomeInvite;
 use App\Models\EmailLog;
 use App\Models\EventRegistration;
@@ -42,7 +43,7 @@ use Illuminate\Validation\ValidationException;
  */
 class ViewMember extends Page
 {
-    protected static string $resource = MemberResource::class;
+    protected static string $resource = PeopleResource::class;
 
     protected string $view = 'filament.admin.resources.members.pages.view-member';
 
@@ -54,20 +55,21 @@ class ViewMember extends Page
 
     public function mount(int|string $record): void
     {
-        $this->record = MemberResource::getEloquentQuery()->findOrFail($record);
+        $this->record = PeopleResource::getEloquentQuery()->findOrFail($record);
         $this->record->load([
             'user',
             'linkedAdult',
             'memberships.membershipType',
             'memberships.payments',
             'clubBadges',
+            'endorsementRequests',
         ]);
 
         // Deep-link support: /admin/members/{id}?tab=payments lands the
         // reader on the payments tab. Falls through to the default when
         // the requested value is unknown.
         $requested = request()->query('tab');
-        $allowed = ['overview', 'memberships', 'payments', 'matches', 'badges', 'notes'];
+        $allowed = ['overview', 'memberships', 'onboarding', 'endorsements', 'badges', 'saprf', 'payments', 'matches', 'notes'];
         if (is_string($requested) && in_array($requested, $allowed, true)) {
             $this->tab = $requested;
         }
@@ -100,11 +102,11 @@ class ViewMember extends Page
         // the pipeline; once they are a full member the middle breadcrumb
         // adds noise.
         $trail = [
-            MemberResource::getUrl('index') => 'Members',
+            PeopleResource::getUrl('index') => 'People',
         ];
 
-        if ($this->record->currentOnboardingStage() !== null) {
-            $trail[route('filament.admin.pages.onboarding')] = 'Onboarding';
+        if ($this->record->lifecycleStage() === LifecycleStage::Onboarding) {
+            $trail[PeopleResource::getUrl('index', ['tab' => 'onboarding'])] = 'Onboarding';
         }
 
         $trail[] = $this->record->fullName();
@@ -158,7 +160,7 @@ class ViewMember extends Page
             ->label('Edit details')
             ->icon('heroicon-o-pencil-square')
             ->color('gray')
-            ->url(fn () => MemberResource::getUrl('edit', ['record' => $this->record]));
+            ->url(fn () => PeopleResource::getUrl('edit', ['record' => $this->record]));
 
         $actions[] = $this->mergeMemberAction();
 
@@ -325,7 +327,7 @@ class ViewMember extends Page
                     ))
                     ->send();
 
-                $this->redirect(MemberResource::getUrl('view', ['record' => $this->record]));
+                $this->redirect(PeopleResource::getUrl('view', ['record' => $this->record]));
             });
     }
 

@@ -11,9 +11,9 @@ use App\Enums\RenewalSource;
 use App\Filament\Admin\Pages\OnboardingPipeline;
 use App\Filament\Admin\Resources\EndorsementRequests\EndorsementRequestResource;
 use App\Filament\Admin\Resources\Events\EventResource;
-use App\Filament\Admin\Resources\Members\MemberResource;
 use App\Filament\Admin\Resources\MembershipPayments\MembershipPaymentResource;
 use App\Filament\Admin\Resources\Memberships\MembershipResource;
+use App\Filament\Admin\Resources\People\PeopleResource;
 use App\Models\EndorsementRequest;
 use App\Models\Event;
 use App\Models\EventRegistration;
@@ -65,7 +65,7 @@ class AdminDashboardService
                 'label' => 'Members to onboard',
                 'value' => Member::query()->needsOnboarding()->count(),
                 'description' => 'Confirmed their email and waiting on the club',
-                'url' => MemberResource::getUrl('index', ['activeTab' => 'pending_onboard']),
+                'url' => PeopleResource::getUrl('index', ['tab' => 'onboarding']),
                 'icon' => 'heroicon-o-user-plus',
                 'color' => 'warning',
             ],
@@ -81,7 +81,7 @@ class AdminDashboardService
                 'label' => 'Renewals due (no action yet)',
                 'value' => $this->renewalsDueNoAction(),
                 'description' => 'Expiring within '.config('membership.renewal_due_days').' days, member hasn\'t started renewal',
-                'url' => MemberResource::getUrl('index', ['activeTab' => 'renewal_due']),
+                'url' => PeopleResource::getUrl('index', ['tab' => 'expiring']),
                 'icon' => 'heroicon-o-exclamation-triangle',
                 'color' => 'info',
             ],
@@ -89,7 +89,7 @@ class AdminDashboardService
                 'label' => 'Recently lapsed',
                 'value' => Member::query()->recentlyLapsed()->count(),
                 'description' => 'Expired in last '.config('membership.recently_lapsed_days').' days with no pending renewal',
-                'url' => MemberResource::getUrl('index', ['activeTab' => 'lapsed']),
+                'url' => PeopleResource::getUrl('index', ['tab' => 'lapsed']),
                 'icon' => 'heroicon-o-arrow-trending-down',
                 'color' => 'danger',
             ],
@@ -225,7 +225,7 @@ class AdminDashboardService
                 'label' => 'Active members',
                 'value' => Member::query()->active()->count(),
                 'description' => Member::count().' total members',
-                'url' => MemberResource::getUrl('index', ['activeTab' => 'active']),
+                'url' => PeopleResource::getUrl('index', ['tab' => 'active']),
                 'icon' => 'heroicon-o-users',
                 'color' => 'success',
             ],
@@ -233,7 +233,7 @@ class AdminDashboardService
                 'label' => 'Pending onboard',
                 'value' => Member::query()->needsOnboarding()->count(),
                 'description' => 'Awaiting onboarding',
-                'url' => MemberResource::getUrl('index', ['activeTab' => 'pending_onboard']),
+                'url' => PeopleResource::getUrl('index', ['tab' => 'onboarding']),
                 'icon' => 'heroicon-o-user-plus',
                 'color' => 'warning',
             ],
@@ -251,7 +251,7 @@ class AdminDashboardService
                 'label' => 'Renewals due',
                 'value' => $this->renewalsDueNoAction(),
                 'description' => 'Expiring within '.config('membership.renewal_due_days').' days, no action yet',
-                'url' => MemberResource::getUrl('index', ['activeTab' => 'renewal_due']),
+                'url' => PeopleResource::getUrl('index', ['tab' => 'expiring']),
                 'icon' => 'heroicon-o-clock',
                 'color' => 'info',
             ],
@@ -259,7 +259,7 @@ class AdminDashboardService
                 'label' => 'Lapsed',
                 'value' => Member::query()->recentlyLapsed()->count(),
                 'description' => 'Expired in last '.config('membership.recently_lapsed_days').' days with no pending renewal',
-                'url' => MemberResource::getUrl('index', ['activeTab' => 'lapsed']),
+                'url' => PeopleResource::getUrl('index', ['tab' => 'lapsed']),
                 'icon' => 'heroicon-o-arrow-trending-down',
                 'color' => 'danger',
             ],
@@ -267,7 +267,7 @@ class AdminDashboardService
                 'label' => 'New this month',
                 'value' => Member::where('created_at', '>=', now()->startOfMonth())->count(),
                 'description' => 'Members joined this month',
-                'url' => MemberResource::getUrl('index'),
+                'url' => PeopleResource::getUrl('index'),
                 'icon' => 'heroicon-o-sparkles',
                 'color' => 'info',
             ],
@@ -465,7 +465,7 @@ class AdminDashboardService
                     $chips[] = [
                         'label' => $label,
                         'count' => $c,
-                        'url' => OnboardingPipeline::getUrl(['stage' => $stage]),
+                        'url' => PeopleResource::getUrl('index', ['tab' => 'onboarding']),
                     ];
                 }
             }
@@ -477,7 +477,7 @@ class AdminDashboardService
                 'meta' => $meta,
                 'chips' => $chips,
                 'actions' => [
-                    ['label' => 'Open pipeline', 'url' => OnboardingPipeline::getUrl()],
+                    ['label' => 'Open pipeline', 'url' => PeopleResource::getUrl('index', ['tab' => 'onboarding'])],
                 ],
             ];
         }
@@ -755,11 +755,11 @@ class AdminDashboardService
     {
         $items = collect($this->recentActivity(25));
 
-        $today = $items->filter(fn ($i) => \Illuminate\Support\Carbon::parse($i['timestamp'])->isToday());
-        $week = $items->filter(fn ($i) => ! \Illuminate\Support\Carbon::parse($i['timestamp'])->isToday()
-            && \Illuminate\Support\Carbon::parse($i['timestamp'])->isCurrentWeek());
-        $earlier = $items->filter(fn ($i) => ! \Illuminate\Support\Carbon::parse($i['timestamp'])->isToday()
-            && ! \Illuminate\Support\Carbon::parse($i['timestamp'])->isCurrentWeek());
+        $today = $items->filter(fn ($i) => Carbon::parse($i['timestamp'])->isToday());
+        $week = $items->filter(fn ($i) => ! Carbon::parse($i['timestamp'])->isToday()
+            && Carbon::parse($i['timestamp'])->isCurrentWeek());
+        $earlier = $items->filter(fn ($i) => ! Carbon::parse($i['timestamp'])->isToday()
+            && ! Carbon::parse($i['timestamp'])->isCurrentWeek());
 
         return [
             'today' => $today->take(4)->all(),
@@ -778,7 +778,7 @@ class AdminDashboardService
                 'bucket' => 'mem',
                 'description' => $member->fullName().' joined',
                 'timestamp' => $member->created_at,
-                'url' => MemberResource::getUrl('view', ['record' => $member]),
+                'url' => PeopleResource::getUrl('view', ['record' => $member]),
             ]);
         }
 

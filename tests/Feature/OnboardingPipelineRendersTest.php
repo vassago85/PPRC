@@ -29,10 +29,9 @@ it('defaults to the Choosing plan stage on first load', function () {
         ->assertSet('stage', 'choosing_plan');
 });
 
-it('honours the ?stage= query string on mount', function () {
+it('redirects the old onboarding url to the people onboarding tab', function () {
     $this->get('/admin/onboarding?stage=awaiting_payment')
-        ->assertOk()
-        ->assertSee('Awaiting payment');
+        ->assertRedirect('/admin/people?tab=onboarding');
 });
 
 it('rejects an unknown stage in the query string and falls back to the default', function () {

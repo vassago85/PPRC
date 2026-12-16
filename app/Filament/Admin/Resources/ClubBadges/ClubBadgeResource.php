@@ -22,7 +22,7 @@ class ClubBadgeResource extends Resource
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedStar;
 
-    protected static string|UnitEnum|null $navigationGroup = 'Members';
+    protected static string|UnitEnum|null $navigationGroup = 'Club';
 
     protected static ?int $navigationSort = 35;
 

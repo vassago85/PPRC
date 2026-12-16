@@ -38,7 +38,7 @@ class MembershipsRelationManager extends RelationManager
 {
     protected static string $relationship = 'memberships';
 
-    protected static ?string $title = 'Memberships';
+    protected static ?string $title = 'Membership history';
 
     public function form(Schema $schema): Schema
     {

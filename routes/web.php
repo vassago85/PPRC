@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Auth\EmailVerificationPinController;
 use App\Http\Controllers\InvoiceController;
+use App\Http\Controllers\Payments\CardReturnController;
 use App\Http\Controllers\Portal\EndorsementLetterController;
 use App\Http\Controllers\Portal\ParticipationLetterController;
 use App\Http\Controllers\Portal\PrimaryEmailController;
@@ -19,7 +20,6 @@ use App\Http\Controllers\Site\MembershipController;
 use App\Http\Controllers\Site\ResultController;
 use App\Http\Controllers\Site\ShopController;
 use App\Http\Controllers\Site\ShopWaitlistController;
-use App\Http\Controllers\Payments\CardReturnController;
 use App\Http\Controllers\Webhooks\ShootingSportsWebhookController;
 use App\Livewire\Portal\Dashboard;
 use App\Livewire\Portal\Documents;
@@ -36,6 +36,13 @@ use Illuminate\Support\Facades\Route;
 // and pasted URL working. Declared before Filament's own routes so they win.
 Route::redirect('/admin/find-payment', '/admin/reconciliation?tab=find');
 Route::redirect('/admin/reconcile-statement', '/admin/reconciliation?tab=statement');
+
+// The members desk is now People. These keep old bookmarks and mailed links.
+Route::redirect('/admin/members', '/admin/people', 301);
+Route::redirect('/admin/members/create', '/admin/people/create', 301);
+Route::get('/admin/members/{record}/edit', fn (string $record) => redirect("/admin/people/{$record}/edit", 301));
+Route::get('/admin/members/{record}', fn (string $record) => redirect("/admin/people/{$record}", 301));
+Route::redirect('/admin/onboarding', '/admin/people?tab=onboarding', 301);
 
 Route::get('/', HomeController::class)->name('home');
 

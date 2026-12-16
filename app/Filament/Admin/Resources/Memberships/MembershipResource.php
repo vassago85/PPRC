@@ -2,10 +2,10 @@
 
 namespace App\Filament\Admin\Resources\Memberships;
 
+use App\Enums\MembershipStatus;
 use App\Filament\Admin\Resources\Memberships\Pages\CreateMembership;
 use App\Filament\Admin\Resources\Memberships\Pages\EditMembership;
 use App\Filament\Admin\Resources\Memberships\Pages\ListMemberships;
-use App\Enums\MembershipStatus;
 use App\Filament\Admin\Resources\Memberships\Schemas\MembershipForm;
 use App\Filament\Admin\Resources\Memberships\Tables\MembershipsTable;
 use App\Models\Membership;
@@ -24,9 +24,9 @@ class MembershipResource extends Resource
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedIdentification;
 
-    protected static string|UnitEnum|null $navigationGroup = 'Members';
+    protected static string|UnitEnum|null $navigationGroup = 'Money';
 
-    protected static ?int $navigationSort = 15;
+    protected static ?int $navigationSort = 5;
 
     public static function canViewAny(): bool
     {

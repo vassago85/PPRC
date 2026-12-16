@@ -4,20 +4,23 @@ namespace App\Filament\Admin\Pages;
 
 use App\Enums\MemberLifecycle;
 use App\Enums\PaymentStatus;
-use App\Filament\Admin\Resources\Members\MemberResource;
+use App\Filament\Admin\Resources\People\PeopleResource;
 use App\Mail\MemberWelcomeInvite;
 use App\Models\EmailLog;
 use App\Models\Member;
 use App\Models\MembershipPayment;
+use App\Services\Membership\MembershipPaymentRequestService;
 use BackedEnum;
 use Filament\Actions\Action;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Contracts\Support\Htmlable;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\HtmlString;
+use Illuminate\Support\Str;
 use UnitEnum;
 
 /**
@@ -39,6 +42,8 @@ class OnboardingPipeline extends Page
     protected static ?string $navigationLabel = 'Onboarding';
 
     protected static ?string $slug = 'onboarding';
+
+    protected static bool $shouldRegisterNavigation = false;
 
     protected string $view = 'filament.admin.pages.onboarding-pipeline';
 
@@ -263,9 +268,9 @@ class OnboardingPipeline extends Page
     /**
      * Filtered pipeline rows for the current stage selection.
      *
-     * @return \Illuminate\Support\Collection<int, Member>
+     * @return Collection<int, Member>
      */
-    public function rows(): \Illuminate\Support\Collection
+    public function rows(): Collection
     {
         $query = Member::query()
             ->with('user', 'memberships.membershipType', 'linkedAdult')
@@ -343,7 +348,7 @@ class OnboardingPipeline extends Page
         $this->selected = [];
 
         Notification::make()->success()
-            ->title("Nudged {$sent} selected ".\Illuminate\Support\Str::plural('member', $sent))
+            ->title("Nudged {$sent} selected ".Str::plural('member', $sent))
             ->send();
     }
 
@@ -386,7 +391,7 @@ class OnboardingPipeline extends Page
         }
 
         Notification::make()->success()
-            ->title("Nudged {$sent} stuck ".\Illuminate\Support\Str::plural('member', $sent))
+            ->title("Nudged {$sent} stuck ".Str::plural('member', $sent))
             ->send();
     }
 
@@ -409,7 +414,7 @@ class OnboardingPipeline extends Page
                 ->label('Add member')
                 ->icon('heroicon-o-plus')
                 ->color('primary')
-                ->url(fn () => MemberResource::getUrl('create')),
+                ->url(fn () => PeopleResource::getUrl('create')),
         ];
     }
 
@@ -493,7 +498,7 @@ class OnboardingPipeline extends Page
         }
 
         try {
-            app(\App\Services\Membership\MembershipPaymentRequestService::class)
+            app(MembershipPaymentRequestService::class)
                 ->send($membership);
 
             Notification::make()->success()->title('Payment request re-sent')->send();
@@ -518,7 +523,7 @@ class OnboardingPipeline extends Page
      */
     public function recordUrl(Member $member): string
     {
-        return MemberResource::getUrl('view', ['record' => $member]);
+        return PeopleResource::getUrl('view', ['record' => $member]);
     }
 
     /** Last outbound-mail timestamp we know about, used in "Last nudge". */

@@ -1,33 +1,41 @@
 <?php
 
-namespace App\Filament\Admin\Resources\Members;
+namespace App\Filament\Admin\Resources\People;
 
 use App\Filament\Admin\Resources\Members\Pages\CreateMember;
 use App\Filament\Admin\Resources\Members\Pages\EditMember;
-use App\Filament\Admin\Resources\Members\Pages\ListMembers;
 use App\Filament\Admin\Resources\Members\Pages\ViewMember;
 use App\Filament\Admin\Resources\Members\RelationManagers\ClubBadgesRelationManager;
 use App\Filament\Admin\Resources\Members\RelationManagers\MembershipsRelationManager;
 use App\Filament\Admin\Resources\Members\RelationManagers\SubMembersRelationManager;
 use App\Filament\Admin\Resources\Members\Schemas\MemberForm;
-use App\Filament\Admin\Resources\Members\Tables\MembersTable;
+use App\Filament\Admin\Resources\People\Pages\ListPeople;
+use App\Filament\Admin\Resources\People\RelationManagers\EndorsementsRelationManager;
+use App\Filament\Admin\Resources\People\RelationManagers\MatchesRelationManager;
+use App\Filament\Admin\Resources\People\RelationManagers\PaymentsRelationManager;
+use App\Filament\Admin\Resources\People\Tables\PeopleTable;
 use App\Models\Member;
 use BackedEnum;
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Table;
-use UnitEnum;
 
-class MemberResource extends Resource
+class PeopleResource extends Resource
 {
     protected static ?string $model = Member::class;
 
+    protected static ?string $slug = 'people';
+
+    protected static ?string $navigationLabel = 'People';
+
+    protected static ?string $modelLabel = 'person';
+
+    protected static ?string $pluralModelLabel = 'people';
+
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedUsers;
 
-    protected static string|UnitEnum|null $navigationGroup = 'Members';
-
-    protected static ?int $navigationSort = 10;
+    protected static ?int $navigationSort = 1;
 
     protected static ?string $recordTitleAttribute = 'membership_number';
 
@@ -43,7 +51,7 @@ class MemberResource extends Resource
 
     public static function getNavigationBadge(): ?string
     {
-        $count = Member::query()->needsOnboarding()->count();
+        $count = Member::query()->stageOnboarding()->count();
 
         return $count > 0 ? (string) $count : null;
     }
@@ -55,13 +63,9 @@ class MemberResource extends Resource
 
     public static function getNavigationBadgeTooltip(): ?string
     {
-        return 'Members awaiting onboarding';
+        return 'Applications in progress';
     }
 
-    /**
-     * Powers the global search field in the topbar. We index the columns
-     * an admin would actually type — name, membership number, contact.
-     */
     public static function getGloballySearchableAttributes(): array
     {
         return [
@@ -86,7 +90,7 @@ class MemberResource extends Resource
         return array_filter([
             'Member #' => $record->membership_number,
             'Phone' => $record->phone_number,
-            'Status' => $record->standing()->label(),
+            'Stage' => $record->lifecycleStage()->label(),
         ]);
     }
 
@@ -97,26 +101,26 @@ class MemberResource extends Resource
 
     public static function table(Table $table): Table
     {
-        return MembersTable::configure($table);
+        return PeopleTable::configure($table);
     }
 
     public static function getRelations(): array
     {
         return [
             MembershipsRelationManager::class,
-            SubMembersRelationManager::class,
+            EndorsementsRelationManager::class,
             ClubBadgesRelationManager::class,
+            PaymentsRelationManager::class,
+            MatchesRelationManager::class,
+            SubMembersRelationManager::class,
         ];
     }
 
     public static function getPages(): array
     {
         return [
-            'index' => ListMembers::route('/'),
+            'index' => ListPeople::route('/'),
             'create' => CreateMember::route('/create'),
-            // Record page. Row-click and dashboard deep-links land here; the
-            // legacy /edit URL still resolves for existing bookmarks and now
-            // appears as the "Edit details" tab from this page.
             'view' => ViewMember::route('/{record}'),
             'edit' => EditMember::route('/{record}/edit'),
         ];

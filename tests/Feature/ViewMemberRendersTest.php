@@ -1,8 +1,9 @@
 <?php
 
+use App\Enums\MemberLifecycle;
 use App\Enums\MembershipStatus;
-use App\Filament\Admin\Resources\Members\MemberResource;
 use App\Filament\Admin\Resources\Members\Pages\ViewMember;
+use App\Filament\Admin\Resources\People\PeopleResource;
 use App\Models\Member;
 use App\Models\Membership;
 use App\Models\User;
@@ -35,10 +36,10 @@ it('renders the record head + overview tab for an ordinary member', function () 
         ->assertSee('Onboarding checklist');
 });
 
-it('serves /admin/members/{id} over HTTP', function () {
+it('serves /admin/people/{id} over HTTP', function () {
     $member = Member::factory()->create();
 
-    $this->get(MemberResource::getUrl('view', ['record' => $member]))
+    $this->get(PeopleResource::getUrl('view', ['record' => $member]))
         ->assertOk()
         ->assertSee($member->fullName());
 });
@@ -82,7 +83,7 @@ it('exposes an actionable record pill (label + variant)', function () {
  */
 it('renders the header actions for an awaiting-payment member without crashing', function () {
     $member = Member::factory()->create([
-        'lifecycle' => \App\Enums\MemberLifecycle::Pending,
+        'lifecycle' => MemberLifecycle::Pending,
     ]);
     $member->user->forceFill(['email_verified_at' => now()])->save();
 

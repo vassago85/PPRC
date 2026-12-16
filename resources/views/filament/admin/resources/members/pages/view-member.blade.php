@@ -8,15 +8,18 @@
     $timeline = $this->timeline();
     $payments = $this->payments();
     $matches = $this->matchEntries();
-    $editUrl = \App\Filament\Admin\Resources\Members\MemberResource::getUrl('edit', ['record' => $record]);
+    $editUrl = \App\Filament\Admin\Resources\People\PeopleResource::getUrl('edit', ['record' => $record]);
 
     $tabs = [
-        ['key' => 'overview',    'label' => 'Overview'],
-        ['key' => 'memberships', 'label' => 'Memberships', 'count' => $record->memberships->count()],
-        ['key' => 'payments',    'label' => 'Payments',    'count' => count($payments)],
-        ['key' => 'matches',     'label' => 'Matches',     'count' => count($matches)],
-        ['key' => 'badges',      'label' => 'Badges & endorsements'],
-        ['key' => 'notes',       'label' => 'Notes'],
+        ['key' => 'overview',      'label' => 'Overview'],
+        ['key' => 'memberships',   'label' => 'Membership history', 'count' => $record->memberships->count()],
+        ['key' => 'onboarding',    'label' => 'Onboarding'],
+        ['key' => 'endorsements',  'label' => 'Endorsements', 'count' => $record->endorsementRequests->count()],
+        ['key' => 'badges',        'label' => 'Badges', 'count' => $record->clubBadges->count()],
+        ['key' => 'saprf',         'label' => 'SAPRF'],
+        ['key' => 'payments',      'label' => 'Payments', 'count' => count($payments)],
+        ['key' => 'matches',       'label' => 'Matches shot', 'count' => count($matches)],
+        ['key' => 'notes',         'label' => 'Notes'],
     ];
 @endphp
 
@@ -314,6 +317,66 @@
                         </table>
                     </div>
                 @endif
+
+            @elseif ($tab === 'onboarding')
+                <div class="pp-card">
+                    <div class="pp-card__body">
+                        <div class="pp-lab">Current stage</div>
+                        <p>{{ $record->lifecycleStage()->label() }}</p>
+                        <p class="pp-td--dim">
+                            In this stage {{ $record->daysInStage() === null ? '—' : $record->daysInStage().' days' }}.
+                            @if ($record->stage_entered_at)
+                                Since {{ $record->stage_entered_at->format('d M Y') }}.
+                            @endif
+                            @if ($record->signup_reminder_sent_at)
+                                Signup reminder sent {{ $record->signup_reminder_sent_at->format('d M Y') }}.
+                            @endif
+                        </p>
+                    </div>
+                </div>
+
+            @elseif ($tab === 'endorsements')
+                @if ($record->endorsementRequests->isEmpty())
+                    <div class="pp-card">
+                        <div class="pp-card__body">No endorsement requests.</div>
+                    </div>
+                @else
+                    <div class="pp-tw">
+                        <table class="pp-table">
+                            <thead>
+                                <tr>
+                                    <th>Status</th>
+                                    <th>Reason</th>
+                                    <th style="text-align:right">Requested</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach ($record->endorsementRequests as $endorsement)
+                                    <tr>
+                                        <td>{{ $endorsement->status?->label() }}</td>
+                                        <td>{{ $endorsement->reason }}</td>
+                                        <td class="pp-td--right">{{ $endorsement->created_at?->format('d M Y') }}</td>
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                        </table>
+                    </div>
+                @endif
+
+            @elseif ($tab === 'saprf')
+                <div class="pp-card">
+                    <div class="pp-card__body">
+                        <div class="pp-lab">Federation</div>
+                        <p>Number: {{ $record->saprf_membership_number ?: 'not on file' }}</p>
+                        <p>{{ $record->isSaprfVerified() ? 'Confirmed with the federation list.' : 'Not confirmed with the federation list.' }}</p>
+                        @if ($record->saprf_verified_at)
+                            <p class="pp-td--dim">Verified {{ $record->saprf_verified_at->format('d M Y') }}.</p>
+                        @endif
+                        @if ($record->saprf_notes)
+                            <p>{{ $record->saprf_notes }}</p>
+                        @endif
+                    </div>
+                </div>
 
             @elseif ($tab === 'badges')
                 @if ($record->clubBadges->isEmpty())

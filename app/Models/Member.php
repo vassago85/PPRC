@@ -2,10 +2,13 @@
 
 namespace App\Models;
 
+use App\Enums\EndorsementStatus;
+use App\Enums\LifecycleStage;
 use App\Enums\MemberLifecycle;
 use App\Enums\MembershipStatus;
 use App\Enums\MemberStanding;
 use App\Enums\MemberStatus;
+use App\Enums\PaymentStatus;
 use App\Support\NameCase;
 use Database\Factories\MemberFactory;
 use Illuminate\Database\Eloquent\Builder;
@@ -15,7 +18,9 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasManyThrough;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Collection;
 
 class Member extends Model
 {
@@ -137,6 +142,21 @@ class Member extends Model
             ->withTimestamps();
     }
 
+    public function endorsementRequests(): HasMany
+    {
+        return $this->hasMany(EndorsementRequest::class);
+    }
+
+    public function eventRegistrations(): HasMany
+    {
+        return $this->hasMany(EventRegistration::class);
+    }
+
+    public function payments(): HasManyThrough
+    {
+        return $this->hasManyThrough(MembershipPayment::class, Membership::class);
+    }
+
     public function currentMembership(): ?Membership
     {
         return $this->memberships()
@@ -233,6 +253,86 @@ class Member extends Model
         return $this->hasStartedApplication()
             ? MemberStanding::AwaitingPayment
             : MemberStanding::AwaitingChoice;
+    }
+
+    /**
+     * People-list stage. Nothing is stored. A suspension is reported beside
+     * the badge and does not change which tab the person sits on.
+     */
+    public function lifecycleStage(): LifecycleStage
+    {
+        if ($this->lifecycle === MemberLifecycle::Resigned) {
+            return LifecycleStage::Resigned;
+        }
+
+        if ($this->lifecycle === MemberLifecycle::Pending && $this->isAbandoned()) {
+            return LifecycleStage::Abandoned;
+        }
+
+        if ($this->isLifetimeMember()) {
+            return LifecycleStage::Life;
+        }
+
+        if ($this->lifecycle === MemberLifecycle::Active) {
+            if ($this->expiresWithinDays(30)) {
+                return LifecycleStage::Expiring;
+            }
+
+            return LifecycleStage::Active;
+        }
+
+        if ($this->lifecycle === MemberLifecycle::Expired) {
+            return LifecycleStage::Lapsed;
+        }
+
+        return $this->hasStartedApplication()
+            ? LifecycleStage::Onboarding
+            : LifecycleStage::Prospect;
+    }
+
+    public function expiresWithinDays(int $days): bool
+    {
+        if ($this->expiry_date === null) {
+            return false;
+        }
+
+        return $this->expiry_date->gte(now()->startOfDay())
+            && $this->expiry_date->lte(now()->addDays($days)->startOfDay());
+    }
+
+    public function initials(): string
+    {
+        $initials = mb_strtoupper(
+            mb_substr((string) $this->first_name, 0, 1).mb_substr((string) $this->last_name, 0, 1)
+        );
+
+        return $initials !== '' ? $initials : '?';
+    }
+
+    /**
+     * Plan name for the roster. Uses the eager-loaded memberships when the
+     * list has already fetched them.
+     */
+    public function planLabel(): ?string
+    {
+        $memberships = $this->relationLoaded('memberships')
+            ? $this->memberships
+            : $this->memberships()->get();
+
+        $current = $memberships
+            ->reject(fn (Membership $membership) => $membership->status === MembershipStatus::Cancelled)
+            ->sortBy(fn (Membership $membership) => [
+                $membership->created_at?->getTimestamp() ?? 0,
+                $membership->id,
+            ])
+            ->last();
+
+        if ($current === null) {
+            return null;
+        }
+
+        return $current->membership_type_name_snapshot
+            ?: $current->membershipType?->name;
     }
 
     /**
@@ -533,6 +633,166 @@ class Member extends Model
             ->where('created_at', '<', $before));
     }
 
+    /**
+     * People-list stages. These are mutually exclusive except All, which is
+     * the unscoped table. Life wins over expiring and lapsed. Resigned is
+     * not a tab.
+     */
+    public function scopeStageProspect(Builder $query): Builder
+    {
+        return $query
+            ->where($this->qualifyColumn('lifecycle'), MemberLifecycle::Pending->value)
+            ->whereNull($this->qualifyColumn('abandoned_at'))
+            ->whereDoesntHave('memberships');
+    }
+
+    public function scopeStageOnboarding(Builder $query): Builder
+    {
+        return $query
+            ->where($this->qualifyColumn('lifecycle'), MemberLifecycle::Pending->value)
+            ->whereNull($this->qualifyColumn('abandoned_at'))
+            ->whereHas('memberships')
+            ->whereLifetime(false);
+    }
+
+    public function scopeStageActive(Builder $query): Builder
+    {
+        $expiry = $this->qualifyColumn('expiry_date');
+
+        return $query
+            ->where($this->qualifyColumn('lifecycle'), MemberLifecycle::Active->value)
+            ->whereLifetime(false)
+            ->where(function (Builder $q) use ($expiry) {
+                $q->whereNull($expiry)
+                    ->orWhereDate($expiry, '<', now()->toDateString())
+                    ->orWhereDate($expiry, '>', now()->addDays(30)->toDateString());
+            });
+    }
+
+    public function scopeStageExpiring(Builder $query): Builder
+    {
+        $expiry = $this->qualifyColumn('expiry_date');
+
+        return $query
+            ->where($this->qualifyColumn('lifecycle'), MemberLifecycle::Active->value)
+            ->whereLifetime(false)
+            ->whereDate($expiry, '>=', now()->toDateString())
+            ->whereDate($expiry, '<=', now()->addDays(30)->toDateString());
+    }
+
+    public function scopeStageLapsed(Builder $query): Builder
+    {
+        return $query
+            ->where($this->qualifyColumn('lifecycle'), MemberLifecycle::Expired->value)
+            ->whereLifetime(false);
+    }
+
+    public function scopeStageLife(Builder $query): Builder
+    {
+        return $query
+            ->where($this->qualifyColumn('lifecycle'), '!=', MemberLifecycle::Resigned->value)
+            ->where(function (Builder $q) {
+                $q->where($this->qualifyColumn('lifecycle'), '!=', MemberLifecycle::Pending->value)
+                    ->orWhereNull($this->qualifyColumn('abandoned_at'));
+            })
+            ->whereLifetime(true);
+    }
+
+    public function scopeStageAbandoned(Builder $query): Builder
+    {
+        return $query
+            ->where($this->qualifyColumn('lifecycle'), MemberLifecycle::Pending->value)
+            ->whereNotNull($this->qualifyColumn('abandoned_at'));
+    }
+
+    /** Onboarding application started, and they have sat there for over a week. */
+    public function scopeStuckOnboarding(Builder $query): Builder
+    {
+        $stage = $this->qualifyColumn('stage_entered_at');
+        $created = $this->qualifyColumn('created_at');
+
+        return $query->stageOnboarding()
+            ->whereRaw("coalesce({$stage}, {$created}) <= ?", [now()->subDays(7)]);
+    }
+
+    /** Expired in the last 90 days, not a life member. The win-back list. */
+    public function scopeWinBack(Builder $query): Builder
+    {
+        $expiry = $this->qualifyColumn('expiry_date');
+
+        return $query->stageLapsed()
+            ->whereDate($expiry, '>=', now()->subDays(90)->toDateString())
+            ->whereDate($expiry, '<=', now()->toDateString());
+    }
+
+    /** Typed a SAPRF number the federation whitelist does not confirm yet. */
+    public function scopeSaprfUnregistered(Builder $query): Builder
+    {
+        $number = $this->qualifyColumn('saprf_membership_number');
+
+        return $query
+            ->whereNotNull($number)
+            ->where($number, '!=', '')
+            ->whereNull($this->qualifyColumn('saprf_verified_at'))
+            ->whereNotExists(function ($sub) use ($number) {
+                $sub->selectRaw('1')
+                    ->from('saprf_shooters')
+                    ->whereColumn('saprf_shooters.membership_number', $number);
+            });
+    }
+
+    public function scopeWithPendingEndorsement(Builder $query): Builder
+    {
+        return $query->whereHas(
+            'endorsementRequests',
+            fn (Builder $q) => $q->where('status', EndorsementStatus::Pending->value),
+        );
+    }
+
+    /** Proof of payment is in, and nobody has confirmed it yet. */
+    public function scopeWithSubmittedPayment(Builder $query): Builder
+    {
+        return $query->whereHas(
+            'payments',
+            fn (Builder $q) => $q->where('status', PaymentStatus::Submitted->value),
+        );
+    }
+
+    /**
+     * Latest non-cancelled membership is a life membership (null end, a
+     * "life" type, or an end date more than 50 years out). Mirrors
+     * Membership::isLifetime() so the tab and the badge agree.
+     */
+    public function scopeWhereLifetime(Builder $query, bool $lifetime): Builder
+    {
+        $callback = function ($sub): void {
+            $sub->selectRaw('1')
+                ->from('memberships as life_m')
+                ->whereColumn('life_m.member_id', $this->qualifyColumn('id'))
+                ->whereNull('life_m.deleted_at')
+                ->where('life_m.status', '!=', MembershipStatus::Cancelled->value)
+                ->whereRaw('life_m.id = (
+                    select life_m2.id from memberships as life_m2
+                    where life_m2.member_id = life_m.member_id
+                      and life_m2.deleted_at is null
+                      and life_m2.status != ?
+                    order by life_m2.created_at desc, life_m2.id desc
+                    limit 1
+                )', [MembershipStatus::Cancelled->value])
+                ->where(function ($inner): void {
+                    $cutoff = now()->addYears(50)->toDateString();
+                    $inner->whereNull('life_m.period_end')
+                        ->orWhere('life_m.period_end', '>', $cutoff)
+                        ->orWhereRaw("lower(coalesce(life_m.membership_type_slug_snapshot, '')) like ?", ['%life%'])
+                        ->orWhereRaw("lower(coalesce(life_m.membership_type_name_snapshot, '')) like ?", ['%life%']);
+                });
+        };
+
+        return $lifetime
+            ? $query->whereExists($callback)
+            : $query->whereNotExists($callback);
+    }
+
     public function hasActiveMembership(): bool
     {
         return $this->memberships()
@@ -599,9 +859,9 @@ class Member extends Model
      * linked sub-members (juniors, spouse). Ordered so the primary member
      * comes first, then the rest alphabetically for a stable UI.
      *
-     * @return \Illuminate\Support\Collection<int, Member>
+     * @return Collection<int, Member>
      */
-    public function householdMembers(): \Illuminate\Support\Collection
+    public function householdMembers(): Collection
     {
         $subs = $this->subMembers()->orderBy('first_name')->orderBy('last_name')->get();
 

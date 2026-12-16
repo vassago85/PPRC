@@ -51,7 +51,6 @@ class AdminPanelProvider extends PanelProvider
             // sits down to do, not by which model they belong to.
             ->navigationGroups([
                 NavigationGroup::make('Matches'),
-                NavigationGroup::make('Members'),
                 NavigationGroup::make('Money'),
                 NavigationGroup::make('Club'),
             ])

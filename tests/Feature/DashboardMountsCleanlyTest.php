@@ -1,6 +1,7 @@
 <?php
 
 use App\Filament\Admin\Pages\Dashboard;
+use App\Models\Member;
 use App\Models\User;
 use App\Services\Admin\AdminDashboardService;
 use Database\Seeders\RolesAndPermissionsSeeder;
@@ -31,8 +32,9 @@ it('mounts the dashboard with no data without exploding', function () {
         ->assertSee('Overview');
 });
 
-it('serves /admin over HTTP', function () {
-    $this->get('/admin')->assertOk()->assertSee('Overview');
+it('serves /admin over HTTP as the actions queue', function () {
+    $this->get('/admin')->assertOk()->assertSee('Actions');
+    $this->get('/admin/overview')->assertOk()->assertSee('Overview');
 });
 
 it('gives the overview subtitle a real weekday even with no matches', function () {
@@ -45,7 +47,7 @@ it('gives the overview subtitle a real weekday even with no matches', function (
 
 it('resolves the onboarding pipeline URL on the needsYou row, not a hard-coded route name', function () {
     // Force at least one onboarding row so the entry exists.
-    \App\Models\Member::factory()->count(2)->create();
+    Member::factory()->count(2)->create();
 
     $rows = app(AdminDashboardService::class)->needsYou();
     $onboardRow = collect($rows)->firstWhere('label', 'Members part-way through onboarding');
@@ -58,5 +60,5 @@ it('resolves the onboarding pipeline URL on the needsYou row, not a hard-coded r
         return;
     }
 
-    expect($onboardRow['actions'][0]['url'])->toContain('/admin/onboarding');
+    expect($onboardRow['actions'][0]['url'])->toContain('/admin/people');
 });

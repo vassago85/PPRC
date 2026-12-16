@@ -1090,6 +1090,17 @@
     background-color: rgb(15 23 42 / 0.025);
 }
 
+.pprc-people-list .fi-ta-header-cell {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    background: var(--ui-surface);
+}
+
+.pprc-people-list .fi-ta-cell {
+    padding-block: 0.4rem;
+}
+
 .fi-ta-cell {
     padding-block: 0.875rem;
     font-size: 0.875rem;

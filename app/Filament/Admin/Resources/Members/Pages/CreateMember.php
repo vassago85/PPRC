@@ -2,9 +2,10 @@
 
 namespace App\Filament\Admin\Resources\Members\Pages;
 
-use App\Filament\Admin\Resources\Members\MemberResource;
+use App\Filament\Admin\Resources\People\PeopleResource;
 use App\Mail\MemberWelcomeInvite;
 use App\Models\EmailLog;
+use App\Models\Member;
 use App\Models\User;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\CreateRecord;
@@ -17,7 +18,7 @@ use Illuminate\Validation\ValidationException;
 
 class CreateMember extends CreateRecord
 {
-    protected static string $resource = MemberResource::class;
+    protected static string $resource = PeopleResource::class;
 
     /**
      * Captured from the form before they're stripped from the Member payload,
@@ -84,7 +85,7 @@ class CreateMember extends CreateRecord
             return;
         }
 
-        /** @var \App\Models\Member $member */
+        /** @var Member $member */
         $member = $this->record;
         $user = $member->user;
         if (! $user) {

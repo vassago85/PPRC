@@ -2,7 +2,7 @@
 
 namespace App\Filament\Admin\Resources\Members\Pages;
 
-use App\Filament\Admin\Resources\Members\MemberResource;
+use App\Filament\Admin\Resources\People\PeopleResource;
 use App\Models\Member;
 use App\Models\User;
 use Filament\Actions\Action;
@@ -16,7 +16,7 @@ use Illuminate\Validation\ValidationException;
 
 class EditMember extends EditRecord
 {
-    protected static string $resource = MemberResource::class;
+    protected static string $resource = PeopleResource::class;
 
     protected static ?string $title = 'Edit details';
 
@@ -30,8 +30,8 @@ class EditMember extends EditRecord
         $member = $this->record;
 
         return [
-            MemberResource::getUrl('index') => 'Members',
-            MemberResource::getUrl('view', ['record' => $member]) => $member->fullName(),
+            PeopleResource::getUrl('index') => 'People',
+            PeopleResource::getUrl('view', ['record' => $member]) => $member->fullName(),
             'Edit details',
         ];
     }
@@ -53,7 +53,7 @@ class EditMember extends EditRecord
                 ->label('Back to record')
                 ->icon('heroicon-o-arrow-left')
                 ->color('gray')
-                ->url(fn () => MemberResource::getUrl('view', ['record' => $this->record])),
+                ->url(fn () => PeopleResource::getUrl('view', ['record' => $this->record])),
             ForceDeleteAction::make()
                 ->modalHeading('Permanently delete this member?')
                 ->visible(fn () => $this->record->trashed()),
@@ -112,7 +112,7 @@ class EditMember extends EditRecord
 
                 Notification::make()->success()->title('Member deleted')->send();
 
-                $this->redirect(MemberResource::getUrl('index'));
+                $this->redirect(PeopleResource::getUrl('index'));
             });
     }
 

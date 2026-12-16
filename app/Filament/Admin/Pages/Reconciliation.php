@@ -2,17 +2,17 @@
 
 namespace App\Filament\Admin\Pages;
 
+use App\Filament\Admin\Resources\Events\EventResource;
+use App\Filament\Admin\Resources\MembershipPayments\MembershipPaymentResource;
+use App\Filament\Admin\Resources\People\PeopleResource;
+use App\Filament\Admin\Resources\ShopOrders\ShopOrderResource;
+use App\Models\EventRegistration;
 use App\Services\Payments\BankStatementParser;
 use App\Services\Payments\PaymentMatch;
 use App\Services\Payments\PaymentReferenceResolver;
 use App\Services\Payments\PaymentSettler;
 use App\Services\Payments\StatementLine;
 use App\Services\Payments\StatementReconciliation;
-use App\Filament\Admin\Resources\Events\EventResource;
-use App\Filament\Admin\Resources\Members\MemberResource;
-use App\Filament\Admin\Resources\MembershipPayments\MembershipPaymentResource;
-use App\Filament\Admin\Resources\ShopOrders\ShopOrderResource;
-use App\Models\EventRegistration;
 use BackedEnum;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
@@ -197,7 +197,7 @@ class Reconciliation extends Page
                 : MembershipPaymentResource::getUrl('index'),
             PaymentMatch::SHOP_ORDER => ShopOrderResource::getUrl('index'),
             default => $match->memberId
-                ? MemberResource::getUrl('view', ['record' => $match->memberId])
+                ? PeopleResource::getUrl('view', ['record' => $match->memberId])
                 : null,
         };
     }

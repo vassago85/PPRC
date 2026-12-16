@@ -34,6 +34,8 @@ class EndorsementRequestResource extends Resource
 
     protected static ?string $navigationLabel = 'Endorsements';
 
+    protected static bool $shouldRegisterNavigation = false;
+
     public static function getNavigationBadge(): ?string
     {
         $count = EndorsementRequest::query()

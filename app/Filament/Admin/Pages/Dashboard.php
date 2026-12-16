@@ -4,11 +4,18 @@ namespace App\Filament\Admin\Pages;
 
 use App\Services\Admin\AdminDashboardService;
 use Filament\Pages\Dashboard as BaseDashboard;
+use Filament\Widgets\Widget;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Support\HtmlString;
 
 class Dashboard extends BaseDashboard
 {
+    protected static string $routePath = '/overview';
+
+    protected static ?string $navigationLabel = 'Overview';
+
+    protected static ?int $navigationSort = 30;
+
     protected static ?string $title = 'Overview';
 
     /**
@@ -46,7 +53,7 @@ class Dashboard extends BaseDashboard
     /**
      * No auto widgets — the prototype uses a single custom canvas.
      *
-     * @return array<class-string<\Filament\Widgets\Widget>>
+     * @return array<class-string<Widget>>
      */
     public function getWidgets(): array
     {
