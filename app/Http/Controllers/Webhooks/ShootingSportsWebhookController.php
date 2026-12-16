@@ -20,7 +20,7 @@ use Throwable;
  * Signature scheme (shared with outbound — see ShootingSportsGateway):
  *
  *   X-Partner-Timestamp: unix seconds (must be within 5 minutes of now)
- *   X-Partner-Signature: hex(hmac_sha256(timestamp + "\n" + rawBody, webhook_secret))
+ *   X-Partner-Signature: hex(hmac_sha256(timestamp + "." + rawBody, webhook_secret))
  *   X-Partner-Key:       informational — the partner identifier SS expects
  *                        us to recognise. We accept the request as long as
  *                        the signature verifies.

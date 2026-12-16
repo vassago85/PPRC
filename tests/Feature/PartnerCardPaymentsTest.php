@@ -147,9 +147,9 @@ it('signs createCheckout requests with SS field names and parses public_token ba
 
         $timestamp = $request->header('X-Partner-Timestamp')[0];
         $signature = $request->header('X-Partner-Signature')[0];
-        // HMAC body uses "\n" (newline) as the separator, not "." — this is
-        // the single most important wire-level bug the first PPRC build had.
-        $expected = hash_hmac('sha256', $timestamp."\n".$body, 'pprc-signing-secret');
+        // HMAC body uses "." as the separator — matches
+        // App\Services\Partners\PartnerSignature::compute() on the SS side.
+        $expected = hash_hmac('sha256', $timestamp.'.'.$body, 'pprc-signing-secret');
 
         return hash_equals($expected, $signature);
     });

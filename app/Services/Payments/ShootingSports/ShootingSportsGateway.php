@@ -119,10 +119,12 @@ class ShootingSportsGateway
      * Send a signed HTTP request to the partner API. Headers:
      *  - X-Partner-Key:       the public key_id
      *  - X-Partner-Timestamp: current unix seconds
-     *  - X-Partner-Signature: hex(hmac_sha256(timestamp + "\n" + rawBody, signing_secret))
+     *  - X-Partner-Signature: hex(hmac_sha256(timestamp + "." + rawBody, signing_secret))
      *
-     * For GET requests the body is the empty string, so the signature only
-     * covers the timestamp + newline — same shape SS expects. Retries three
+     * The "." separator matches App\Services\Partners\PartnerSignature::compute()
+     * on the Shooting Sports side. For GET requests the body is the empty
+     * string, so the signature only covers the timestamp + "." — same shape
+     * SS expects. Retries three
      * times with a 200ms gap so a single packet-loss blip on the WAN hop
      * doesn't force the member to re-click.
      */
@@ -135,7 +137,7 @@ class ShootingSportsGateway
 
         $rawBody = $method === 'GET' ? '' : json_encode($body, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
         $timestamp = (string) time();
-        $signature = hash_hmac('sha256', $timestamp."\n".$rawBody, $signingSecret);
+        $signature = hash_hmac('sha256', $timestamp.'.'.$rawBody, $signingSecret);
 
         try {
             $req = Http::timeout(15)
