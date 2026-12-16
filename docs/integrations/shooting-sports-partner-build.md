@@ -1,5 +1,12 @@
 # Shooting Sports — Partner Card Payments: Build Spec for the SS Dev
 
+> **⚠️ Superseded on 2026-12-16.** The live contract now lives in
+> [`docs/partner-integration.md`](../partner-integration.md). Field names
+> and signature recipe below are frozen at the pre-convergence shape
+> (`partner_reference`, `amount`, `customer_email`, `\n` separator). Kept
+> only for historical context on how the first deploy was designed. Do
+> **not** build against this doc — see the live contract instead.
+>
 > Audience: the developer building the **Shooting Sports** side.
 > Companion: [`docs/superpowers/specs/2026-12-15-pprc-partner-payments-design.md`](../superpowers/specs/2026-12-15-pprc-partner-payments-design.md) (full design rationale).
 > The PPRC side is **done and deployed** — this doc is the contract you need to match.
