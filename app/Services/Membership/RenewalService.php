@@ -9,6 +9,7 @@ use App\Models\Member;
 use App\Models\Membership;
 use App\Models\MembershipType;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 class RenewalService
@@ -28,6 +29,23 @@ class RenewalService
      * Otherwise the new period starts from $asOf.
      */
     public function renew(Member $member, MembershipType $type, ?Carbon $asOf = null, ?RenewalSource $source = null): Membership
+    {
+        // Serialise concurrent clicks on the same member. Without the lock a
+        // double-tap of "Renew" can race past both the UI guard and the
+        // existingUnpaid() check, and still produce two memberships. The lock
+        // is held for only as long as the transaction below, so a legitimate
+        // retry after a failure is not blocked.
+        $lock = Cache::lock("member:{$member->id}:membership-issue", seconds: 10);
+        $lock->block(5);
+
+        try {
+            return $this->issueRenewal($member, $type, $asOf, $source);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    protected function issueRenewal(Member $member, MembershipType $type, ?Carbon $asOf, ?RenewalSource $source): Membership
     {
         $asOf ??= Carbon::now();
         $windowDays = (int) config('membership.renewal_window_days', 60);

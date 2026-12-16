@@ -41,6 +41,18 @@ class MembershipIssuer
         $this->assertAgeMatches($member, $type, $start);
         $this->assertSubMembershipRules($member, $type);
 
+        // Dedupe guard: a member who clicks "Apply" or "Renew" more than once —
+        // or who is nudged through a flow a second time — used to produce a
+        // fresh Membership row every time, each with its own payment reference.
+        // If a still-unpaid membership for this type already exists on this
+        // member, return it instead of issuing a new one. The reference stays
+        // stable, and the treasurer stops seeing three "No proof uploaded" rows
+        // for the same person on the same day.
+        $existing = $this->existingUnpaid($member, $type);
+        if ($existing !== null) {
+            return $existing;
+        }
+
         $priceCents = $this->resolvePrice($member, $type);
         $periodEnd ??= $this->typeService->calculateExpiryDate($type, $start);
 
@@ -126,6 +138,42 @@ class MembershipIssuer
         }
 
         return $created;
+    }
+
+    /**
+     * A still-unpaid membership for this member and type, or null. Covers both
+     * `pending_payment` and `pending_approval` — in both cases the person is
+     * mid-flow, the treasurer has not been paid yet, and a second row would
+     * only pile up another reference. The reused row has its stored type
+     * snapshot refreshed so a type-rename does not leave stale text behind.
+     */
+    protected function existingUnpaid(Member $member, MembershipType $type): ?Membership
+    {
+        $match = $member->memberships()
+            ->where('membership_type_id', $type->id)
+            ->whereIn('status', [
+                MembershipStatus::PendingPayment->value,
+                MembershipStatus::PendingApproval->value,
+            ])
+            ->latest('id')
+            ->first();
+
+        if ($match === null) {
+            return $match;
+        }
+
+        $refreshed = [];
+        if ($match->membership_type_slug_snapshot !== $type->slug) {
+            $refreshed['membership_type_slug_snapshot'] = $type->slug;
+        }
+        if ($match->membership_type_name_snapshot !== $type->name) {
+            $refreshed['membership_type_name_snapshot'] = $type->name;
+        }
+        if ($refreshed !== []) {
+            $match->update($refreshed);
+        }
+
+        return $match;
     }
 
     protected function assertAgeMatches(Member $member, MembershipType $type, Carbon $asOf): void
