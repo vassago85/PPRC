@@ -32,7 +32,7 @@ class AdminPanelProvider extends PanelProvider
             ->login()
             ->profile(isSimple: false)
             ->brandName('PPRC Admin')
-            ->favicon(asset('favicon.ico'))
+            ->favicon(asset('favicon-32.png'))
             ->colors([
                 'primary' => Color::Slate,
             ])
