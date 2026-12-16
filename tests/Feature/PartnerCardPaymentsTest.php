@@ -319,6 +319,39 @@ it('creates a card_checkouts row and redirects to the pay URL from the dashboard
     expect($row->created_by_user_id)->toBe($user->id);
 });
 
+it('persists a null public_token and keeps working when SS omits the field from a 201 response', function () {
+    // Regression for the 2026-12-16 11:24 incident: SS's 201 response is
+    // allowed to omit public_token (per the integration contract, it's
+    // informational metadata, not a key). An earlier version of the DTO
+    // fell back to empty string, which Postgres then treated as a real
+    // value under the UNIQUE index, so the second member through the flow
+    // collided on '' and the Livewire call returned a 500.
+    cfgShootingSports();
+
+    [$user, $member] = pprcUserWithMember();
+    $payment = pendingMembershipPayment($member);
+    $this->actingAs($user);
+
+    Http::fake([
+        'shootingsports.test/api/partner/v1/checkouts' => Http::response([
+            // Deliberately no `public_token` key.
+            'status' => 'pending',
+            'pay_url' => 'https://shootingsports.test/pay/no-token',
+            'expires_at' => now()->addDay()->toIso8601String(),
+        ], 201),
+    ]);
+
+    Livewire::test(Dashboard::class)
+        ->call('payByCardMembership')
+        ->assertRedirect('https://shootingsports.test/pay/no-token');
+
+    $row = CardCheckout::query()->first();
+    expect($row)->not->toBeNull();
+    expect($row->reference)->toBe($payment->reference);
+    expect($row->public_token)->toBeNull();
+    expect($row->status)->toBe(CardCheckoutStatus::Pending);
+});
+
 it('reuses the same pay URL when the member clicks Pay by card twice', function () {
     cfgShootingSports();
 

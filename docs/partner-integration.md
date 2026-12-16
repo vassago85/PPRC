@@ -217,7 +217,7 @@ cost us an entire deploy cycle. Keep this table honest:
 | Concept                          | Wire name            | Appears in                   |
 | -------------------------------- | -------------------- | ---------------------------- |
 | PPRC's own unique reference      | `reference`          | checkout req/res, GET res, webhook body |
-| SS's opaque checkout id          | `public_token`       | checkout response, webhook body |
+| SS's opaque checkout id          | `public_token`       | checkout response, webhook body _(see note below)_ |
 | Amount in cents                  | `amount_cents`       | checkout req, GET res, webhook body |
 | Paystack transaction reference   | `paystack_reference` | GET res, webhook body |
 | When SS settled the card         | `paid_at`            | GET res, webhook body |
@@ -226,6 +226,17 @@ cost us an entire deploy cycle. Keep this table honest:
 **Never introduce a name with a different form in just one contract.**
 If a new field is needed, add it to all three or clearly document that
 it's one-way.
+
+### Note on `public_token`
+
+`public_token` is SS's receipt identifier and PPRC stores it on
+`card_checkouts.public_token` for ops ("which Paystack transaction does
+this row correspond to?"). It is **not** a lookup key on either side:
+status GETs, webhook routing and reconcile all key on `reference`. The
+column is nullable and **not uniquely indexed** on the PPRC side — if SS
+ever omits the field from a 201 response (regressions have been seen),
+the PPRC row still inserts cleanly with `public_token = NULL`. SS is
+free to send the field or not; neither case breaks PPRC.
 
 ---
 
