@@ -54,6 +54,36 @@
         </div>
     </x-site.section>
 
+    <x-site.section padding="default">
+        {{-- Example of what the Shooting Sports redirect looks like. Shown
+             once on the public page so prospects know card payments live on
+             a partner domain, not on pretoriaprc.co.za — and so they're not
+             surprised when the portal bounces them there for a match entry. --}}
+        <div class="grid gap-10 lg:grid-cols-5 lg:items-center">
+            <div class="space-y-4 text-slate-300 lg:col-span-2">
+                <x-site.eyebrow>What payment looks like</x-site.eyebrow>
+                <h2 class="text-2xl font-semibold tracking-tight text-white sm:text-3xl">The card page lives on Shooting Sports.</h2>
+                <p>
+                    When you pay — for your membership, a renewal, or a match entry — the portal hands you off to our Shooting Sports partner page with the amount and a PPRC reference already filled in. You pay there, bounce straight back to PPRC, and the money lands in the PPRC bank account the same way an EFT would.
+                </p>
+                <p>
+                    The same page handles every match entry too: book a match in the portal, press <span class="font-semibold text-white">Pay by card on Shooting Sports</span>, and you're entered the moment the card clears.
+                </p>
+                <p class="text-xs text-slate-500">
+                    The example below is an R10 admin smoke-test payment; in production the amount reflects what you're actually paying for.
+                </p>
+            </div>
+            <div class="lg:col-span-3">
+                <img
+                    src="{{ asset('card-pay-example.png') }}"
+                    alt="Example of the Shooting Sports partner payment page branded for Pretoria Precision Rifle Club"
+                    class="w-full rounded-xl border border-slate-700/60 shadow-lg"
+                    loading="lazy"
+                />
+            </div>
+        </div>
+    </x-site.section>
+
     @if ($types->isNotEmpty())
         {{-- Live tier prices pulled from the same source the portal uses, so
              prospects see the real numbers before they register. Keeps the

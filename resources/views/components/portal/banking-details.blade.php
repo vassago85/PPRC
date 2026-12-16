@@ -32,7 +32,7 @@
              everything below. --}}
         <div class="rounded-lg border border-emerald-500/20 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-100">
             <span class="font-semibold text-emerald-300">New:</span>
-            payments now settle instantly by card through our Shooting Sports partner page — no more proof-of-payment uploads for members who choose that option. The money still lands in the PPRC bank account.
+            memberships, renewals, and match entries can all be paid by card through our Shooting Sports partner page — payment confirms in seconds, no proof-of-payment upload needed. The money still lands in the PPRC bank account.
         </div>
     @endif
 
