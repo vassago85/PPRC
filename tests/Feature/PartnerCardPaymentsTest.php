@@ -1041,3 +1041,123 @@ it('hides EFT instructions on the match-registrations page when EFT is disabled'
         ->assertDontSee('Upload proof')
         ->assertSee('Pay by card on Shooting Sports');
 });
+
+// ---------------------------------------------------------------------------
+// Admin "Test card payment (R10)" button — standalone test-purpose checkout
+// ---------------------------------------------------------------------------
+
+it('settler no-ops cleanly on a PURPOSE_TEST checkout and still flips it to Paid', function () {
+    cfgShootingSports();
+
+    [$user, ] = pprcUserWithMember();
+
+    $checkout = CardCheckout::create([
+        'payable_type' => null,
+        'payable_id' => null,
+        'purpose' => CardCheckout::PURPOSE_TEST,
+        'reference' => 'PPRC-TEST-ADMIN-'.Str::random(6),
+        'amount_cents' => 1000,
+        'public_token' => 'ssp_tok_test',
+        'pay_url' => 'https://shootingsports.test/pay/t',
+        'status' => CardCheckoutStatus::Pending,
+        'created_by_user_id' => $user->id,
+    ]);
+
+    $result = app(CardPaymentSettler::class)->settle(
+        checkout: $checkout,
+        amountCents: 1000,
+        paystackReference: 'ssp_card_test',
+        paidAt: CarbonImmutable::now(),
+    );
+
+    expect($result)->toBe(SettleResult::Settled);
+
+    $checkout->refresh();
+    expect($checkout->status)->toBe(CardCheckoutStatus::Paid);
+    expect($checkout->paystack_reference)->toBe('ssp_card_test');
+    expect($checkout->paid_at)->not->toBeNull();
+    expect($checkout->settled_at)->not->toBeNull();
+    expect($checkout->payable_type)->toBeNull();
+    expect($checkout->payable_id)->toBeNull();
+});
+
+it('webhook end-to-end: PURPOSE_TEST row settles with no payable side-effects and is idempotent', function () {
+    cfgShootingSports();
+
+    [$user, ] = pprcUserWithMember();
+
+    $reference = 'PPRC-TEST-'.Str::random(8);
+
+    $checkout = CardCheckout::create([
+        'payable_type' => null,
+        'payable_id' => null,
+        'purpose' => CardCheckout::PURPOSE_TEST,
+        'reference' => $reference,
+        'amount_cents' => 1000,
+        'public_token' => 'ssp_tok_test_hook',
+        'pay_url' => 'https://shootingsports.test/pay/t',
+        'status' => CardCheckoutStatus::Pending,
+        'created_by_user_id' => $user->id,
+    ]);
+
+    $payload = signedWebhookPayload([
+        'event' => 'partner_checkout.paid',
+        'public_token' => 'ssp_tok_test_hook',
+        'partner_reference' => $reference,
+        'paystack_reference' => 'ssp_card_test_hook',
+        'amount' => 1000,
+        'currency' => 'ZAR',
+        'paid_at' => now()->toIso8601String(),
+    ], 'pprc-webhook-secret');
+
+    $send = fn () => $this->call(
+        'POST',
+        '/webhooks/shootingsports',
+        server: collect($payload['headers'])->mapWithKeys(fn ($v, $k) => ['HTTP_'.str_replace('-', '_', strtoupper($k)) => $v])->all(),
+        content: $payload['body'],
+    );
+
+    $send()->assertNoContent();
+
+    $checkout->refresh();
+    expect($checkout->status)->toBe(CardCheckoutStatus::Paid);
+    expect($checkout->paystack_reference)->toBe('ssp_card_test_hook');
+    expect($checkout->settled_at)->not->toBeNull();
+
+    // Replay is idempotent — settled_at mustn't move.
+    $settledAt = $checkout->settled_at;
+    $send()->assertNoContent();
+    $checkout->refresh();
+    expect($checkout->settled_at->toIso8601String())->toBe($settledAt->toIso8601String());
+});
+
+it('card return page renders "Payment received" for a settled test checkout', function () {
+    cfgShootingSports();
+
+    [$user, ] = pprcUserWithMember();
+
+    $reference = 'PPRC-TEST-RET-'.Str::random(6);
+
+    CardCheckout::create([
+        'payable_type' => null,
+        'payable_id' => null,
+        'purpose' => CardCheckout::PURPOSE_TEST,
+        'reference' => $reference,
+        'amount_cents' => 1000,
+        'public_token' => 'ssp_tok_test_ret',
+        'pay_url' => 'https://shootingsports.test/pay/t',
+        'status' => CardCheckoutStatus::Paid,
+        'paystack_reference' => 'ssp_card_ret',
+        'paid_at' => now(),
+        'settled_at' => now(),
+        'created_by_user_id' => $user->id,
+    ]);
+
+    $this->actingAs($user)
+        ->get('/payments/card/return?reference='.$reference)
+        ->assertOk()
+        ->assertSee('Payment received')
+        ->assertSee('R 10.00')
+        ->assertSee('Back to site settings');
+});
+

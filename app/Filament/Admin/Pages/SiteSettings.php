@@ -3,9 +3,14 @@
 namespace App\Filament\Admin\Pages;
 
 use App\Mail\SiteConfigTestMail;
+use App\Models\CardCheckout;
 use App\Models\SiteSetting;
 use App\Providers\RuntimeConfigServiceProvider;
+use App\Services\Payments\ShootingSports\CardCheckoutRequest;
+use App\Services\Payments\ShootingSports\CardPaymentsUnavailable;
+use App\Services\Payments\ShootingSports\ShootingSportsGateway;
 use App\Support\MediaDisk;
+use App\Support\Payments\CardPayments;
 use BackedEnum;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Select;
@@ -648,6 +653,88 @@ class SiteSettings extends Page
                             ->persistent()
                             ->send();
                     }
+                }),
+            Action::make('testCardPayment')
+                ->label('Test card payment (R10)')
+                ->icon(Heroicon::OutlinedCreditCard)
+                ->color('gray')
+                ->visible(fn (): bool => $this->canManageIntegrations())
+                ->requiresConfirmation()
+                ->modalHeading('Create a live R10 Shooting Sports checkout')
+                ->modalDescription('This creates a REAL R10 card payment on Shooting Sports. After pressing "Create pay link" you\'ll get a URL — open it, pay with a real card, and the webhook + return page round-trip will be exercised against production. The R10 settles into the PPRC Paystack subaccount like any other payment; there\'s no refund flow.')
+                ->modalSubmitActionLabel('Create pay link')
+                ->action(function (ShootingSportsGateway $gateway): void {
+                    if (! CardPayments::enabled()) {
+                        Notification::make()
+                            ->danger()
+                            ->title('Shooting Sports is not configured')
+                            ->body('Fill in all four fields on the Payments (Shooting Sports) tab, press Save, and try again.')
+                            ->persistent()
+                            ->send();
+
+                        return;
+                    }
+
+                    $user = auth()->user();
+                    $reference = 'PPRC-TEST-'.now()->format('Ymd-His').'-'.strtoupper(bin2hex(random_bytes(2)));
+
+                    try {
+                        $response = $gateway->createCheckout(new CardCheckoutRequest(
+                            reference: $reference,
+                            purpose: CardCheckout::PURPOSE_TEST,
+                            amountCents: 1000,
+                            email: (string) ($user?->email ?? 'admin@pretoriaprc.co.za'),
+                            customerName: (string) ($user?->name ?? 'PPRC admin'),
+                            description: 'PPRC admin smoke test · R10',
+                            returnUrl: route('payments.card.return', ['reference' => $reference]),
+                        ));
+                    } catch (CardPaymentsUnavailable $e) {
+                        Notification::make()
+                            ->danger()
+                            ->title('Shooting Sports refused the checkout')
+                            ->body($e->getMessage().' — check the partner credentials and Save before retrying.')
+                            ->persistent()
+                            ->send();
+
+                        return;
+                    } catch (\Throwable $e) {
+                        report($e);
+
+                        Notification::make()
+                            ->danger()
+                            ->title('Could not start the test checkout')
+                            ->body($e->getMessage())
+                            ->persistent()
+                            ->send();
+
+                        return;
+                    }
+
+                    CardCheckout::query()->create([
+                        'payable_type' => null,
+                        'payable_id' => null,
+                        'purpose' => CardCheckout::PURPOSE_TEST,
+                        'reference' => $reference,
+                        'amount_cents' => 1000,
+                        'public_token' => $response->publicToken,
+                        'pay_url' => $response->payUrl,
+                        'expires_at' => $response->expiresAt,
+                        'status' => \App\Enums\CardCheckoutStatus::Pending->value,
+                        'created_by_user_id' => $user?->id,
+                    ]);
+
+                    Notification::make()
+                        ->success()
+                        ->title('Pay link ready — open it in a new tab')
+                        ->body('Reference: '.$reference.'. Pay URL: '.$response->payUrl.' — complete the R10 charge, then come back and refresh this page. The row in card_checkouts should flip to "paid" once the webhook arrives.')
+                        ->persistent()
+                        ->actions([
+                            \Filament\Notifications\Actions\Action::make('open')
+                                ->label('Open pay page')
+                                ->url($response->payUrl, shouldOpenInNewTab: true)
+                                ->button(),
+                        ])
+                        ->send();
                 }),
             Action::make('save')
                 ->label('Save changes')

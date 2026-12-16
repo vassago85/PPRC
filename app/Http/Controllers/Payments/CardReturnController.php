@@ -131,6 +131,7 @@ class CardReturnController extends Controller
             CardCheckout::PURPOSE_MEMBERSHIP => ['href' => route('portal.dashboard'), 'label' => 'Back to dashboard'],
             CardCheckout::PURPOSE_MATCH_ENTRY => ['href' => route('portal.registrations'), 'label' => 'Back to my registrations'],
             CardCheckout::PURPOSE_SHOP_ORDER => ['href' => url('/shop'), 'label' => 'Back to the shop'],
+            CardCheckout::PURPOSE_TEST => ['href' => url('/admin/settings'), 'label' => 'Back to site settings'],
             default => ['href' => route('portal.dashboard'), 'label' => 'Back to dashboard'],
         };
     }

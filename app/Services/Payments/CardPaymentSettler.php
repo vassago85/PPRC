@@ -92,6 +92,7 @@ class CardPaymentSettler
                 CardCheckout::PURPOSE_MEMBERSHIP => $this->settleMembership($locked, $paidAt, $paystackReference),
                 CardCheckout::PURPOSE_MATCH_ENTRY => $this->settleMatchEntry($locked, $paidAt, $paystackReference),
                 CardCheckout::PURPOSE_SHOP_ORDER => $this->settleShopOrder($locked, $paidAt, $paystackReference),
+                CardCheckout::PURPOSE_TEST => $this->settleTest($locked),
                 default => throw new RuntimeException("Unknown card-checkout purpose: {$locked->purpose}"),
             };
 
@@ -182,6 +183,22 @@ class CardPaymentSettler
             'payment_provider' => PaymentProvider::Paystack->value,
             'paystack_reference' => $paystackRef,
             'confirmed_at' => $paidAt,
+        ]);
+    }
+
+    /**
+     * Admin smoke-test checkouts (Site Settings → "Test card payment (R10)")
+     * aren't tied to any payable, so there's nothing to settle. The outer
+     * settle() method still stamps status / paid_at / settled_at / paystack
+     * reference once this returns, which is exactly what we want — the
+     * admin sees a Paid row in `card_checkouts` and knows the webhook
+     * signature + delivery actually worked end-to-end.
+     */
+    protected function settleTest(CardCheckout $checkout): void
+    {
+        Log::info('Card payment test checkout settled', [
+            'checkout_id' => $checkout->id,
+            'reference' => $checkout->reference,
         ]);
     }
 }

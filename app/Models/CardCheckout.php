@@ -61,6 +61,14 @@ class CardCheckout extends Model
     public const PURPOSE_MATCH_ENTRY = 'match_entry';
     public const PURPOSE_SHOP_ORDER = 'shop_order';
 
+    /**
+     * Admin-triggered smoke test from Site Settings → Payments (Shooting
+     * Sports) → "Test card payment (R10)". No payable is attached; the
+     * settler no-ops and just stamps paid_at / settled_at so the full
+     * webhook round-trip is still exercised against production.
+     */
+    public const PURPOSE_TEST = 'test';
+
     public function payable(): MorphTo
     {
         return $this->morphTo();
