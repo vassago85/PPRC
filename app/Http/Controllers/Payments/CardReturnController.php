@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers\Payments;
 
-use App\Enums\CardCheckoutStatus;
 use App\Http\Controllers\Controller;
 use App\Models\CardCheckout;
 use App\Models\EventRegistration;
@@ -11,7 +10,6 @@ use App\Models\ShopOrder;
 use App\Services\Payments\CardPaymentSettler;
 use App\Services\Payments\ShootingSports\CardPaymentsUnavailable;
 use App\Services\Payments\ShootingSports\ShootingSportsGateway;
-use App\Services\Payments\SettleResult;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -40,8 +38,7 @@ class CardReturnController extends Controller
     public function __construct(
         protected ShootingSportsGateway $gateway,
         protected CardPaymentSettler $settler,
-    ) {
-    }
+    ) {}
 
     public function __invoke(Request $request): View
     {
@@ -62,9 +59,9 @@ class CardReturnController extends Controller
         // If we still think it's pending, ask SS for the authoritative state.
         // Transport errors here don't block the page — fall through to the
         // "still confirming" copy and let the reconcile command catch up.
-        if ($checkout->isPending() && filled($checkout->public_token)) {
+        if ($checkout->isPending()) {
             try {
-                $remote = $this->gateway->fetchCheckout($checkout->public_token, $reference);
+                $remote = $this->gateway->fetchCheckout($reference);
 
                 if ($remote !== null && $remote->isPaid() && $remote->paidAt && $remote->paystackReference) {
                     $this->settler->settle(

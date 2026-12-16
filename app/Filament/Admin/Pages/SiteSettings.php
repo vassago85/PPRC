@@ -2,6 +2,7 @@
 
 namespace App\Filament\Admin\Pages;
 
+use App\Enums\CardCheckoutStatus;
 use App\Mail\SiteConfigTestMail;
 use App\Models\CardCheckout;
 use App\Models\SiteSetting;
@@ -679,9 +680,11 @@ class SiteSettings extends Page
                     $reference = 'PPRC-TEST-'.now()->format('Ymd-His').'-'.strtoupper(bin2hex(random_bytes(2)));
 
                     try {
+                        // SS has no `test` purpose; the local row below keeps
+                        // PURPOSE_TEST so the settler still no-ops.
                         $response = $gateway->createCheckout(new CardCheckoutRequest(
                             reference: $reference,
-                            purpose: CardCheckout::PURPOSE_TEST,
+                            purpose: CardCheckout::PURPOSE_MEMBERSHIP,
                             amountCents: 1000,
                             email: (string) ($user?->email ?? 'admin@pretoriaprc.co.za'),
                             customerName: (string) ($user?->name ?? 'PPRC admin'),
@@ -692,7 +695,7 @@ class SiteSettings extends Page
                         Notification::make()
                             ->danger()
                             ->title('Shooting Sports refused the checkout')
-                            ->body($e->getMessage().' — check the partner credentials and Save before retrying.')
+                            ->body($e->getMessage().' — a 401 means the partner credentials or signature are wrong; a 422 means a request field was rejected (details in laravel.log under "ShootingSports createCheckout failed").')
                             ->persistent()
                             ->send();
 
@@ -719,7 +722,7 @@ class SiteSettings extends Page
                         'public_token' => $response->publicToken,
                         'pay_url' => $response->payUrl,
                         'expires_at' => $response->expiresAt,
-                        'status' => \App\Enums\CardCheckoutStatus::Pending->value,
+                        'status' => CardCheckoutStatus::Pending->value,
                         'created_by_user_id' => $user?->id,
                     ]);
 
@@ -729,7 +732,7 @@ class SiteSettings extends Page
                         ->body('Reference: '.$reference.'. Pay URL: '.$response->payUrl.' — complete the R10 charge, then come back and refresh this page. The row in card_checkouts should flip to "paid" once the webhook arrives.')
                         ->persistent()
                         ->actions([
-                            \Filament\Notifications\Actions\Action::make('open')
+                            Action::make('open')
                                 ->label('Open pay page')
                                 ->url($response->payUrl, shouldOpenInNewTab: true)
                                 ->button(),

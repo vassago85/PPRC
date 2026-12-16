@@ -5,9 +5,9 @@ namespace App\Console\Commands;
 use App\Enums\CardCheckoutStatus;
 use App\Models\CardCheckout;
 use App\Services\Payments\CardPaymentSettler;
+use App\Services\Payments\SettleResult;
 use App\Services\Payments\ShootingSports\CardPaymentsUnavailable;
 use App\Services\Payments\ShootingSports\ShootingSportsGateway;
-use App\Services\Payments\SettleResult;
 use Illuminate\Console\Command;
 use Throwable;
 
@@ -46,6 +46,7 @@ class ReconcileCardPayments extends Command
 
         if ($rows->isEmpty()) {
             $this->info('No stale pending card checkouts to reconcile.');
+
             return self::SUCCESS;
         }
 
@@ -56,20 +57,12 @@ class ReconcileCardPayments extends Command
         $errors = 0;
 
         foreach ($rows as $row) {
-            if (blank($row->public_token)) {
-                // Legacy rows created before the SS contract added public_token
-                // can't be reconciled remotely; the member can click Pay by
-                // card again to start a fresh checkout.
-                $this->warn("Skipping {$row->reference}: no public_token, needs a fresh checkout.");
-
-                continue;
-            }
-
             try {
-                $remote = $gateway->fetchCheckout($row->public_token, $row->reference);
+                $remote = $gateway->fetchCheckout($row->reference);
             } catch (CardPaymentsUnavailable|Throwable $e) {
                 $errors++;
                 $this->warn("Fetch failed for {$row->reference}: {$e->getMessage()}");
+
                 continue;
             }
 
@@ -78,6 +71,7 @@ class ReconcileCardPayments extends Command
                 // out-of-sync test environment or a signing-secret rotation.
                 // Log and move on — don't settle anything we can't confirm.
                 $this->warn("Shooting Sports has no record of {$row->reference}; skipping.");
+
                 continue;
             }
 
@@ -85,6 +79,7 @@ class ReconcileCardPayments extends Command
                 if ($dryRun) {
                     $this->line("DRY RUN: would settle {$row->reference} for R".number_format($remote->amountCents / 100, 2));
                     $settled++;
+
                     continue;
                 }
 
@@ -98,6 +93,7 @@ class ReconcileCardPayments extends Command
                 } catch (Throwable $e) {
                     $errors++;
                     $this->error("Settle failed for {$row->reference}: {$e->getMessage()}");
+
                     continue;
                 }
 
@@ -112,9 +108,17 @@ class ReconcileCardPayments extends Command
                 continue;
             }
 
-            if (in_array($remote->status, ['expired', 'failed'], true) && ! $dryRun) {
+            if ($remote->isFailed() && ! $dryRun) {
+                $row->update(['status' => CardCheckoutStatus::Failed]);
+                $this->line("{$row->reference}: failed (remote status failed)");
+
+                continue;
+            }
+
+            if ($remote->isExpired() && ! $dryRun) {
                 $row->update(['status' => CardCheckoutStatus::Expired]);
-                $this->line("{$row->reference}: expired (remote status {$remote->status})");
+                $this->line("{$row->reference}: expired (remote status expired)");
+
                 continue;
             }
 

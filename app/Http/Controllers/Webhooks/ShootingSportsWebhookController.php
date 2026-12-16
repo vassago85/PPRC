@@ -94,16 +94,29 @@ class ShootingSportsWebhookController extends Controller
         $checkout = $this->resolveCheckout($reference, $publicToken);
 
         if ($checkout === null) {
-            // A webhook for a checkout we don't know about is terminal — either
-            // the webhook_secret has leaked and someone is forging (log +
-            // reject so SS stops retrying), or a cross-environment mix-up.
-            Log::warning('ShootingSports webhook for unknown checkout; rejecting', [
+            // .failed / .expired for a checkout PPRC doesn't know about is
+            // the common case when a pending row was discarded locally
+            // (e.g. fresh DB). Return 204 so SS marks the delivery done and
+            // stops retrying — there's nothing to act on. For .paid the
+            // same symptom is a real anomaly (lost settlement), so keep
+            // the 404 + warning so it surfaces.
+            if ($event === 'partner_checkout.paid') {
+                Log::warning('ShootingSports webhook paid for unknown checkout', [
+                    'event' => $event,
+                    'reference' => $reference,
+                    'public_token' => $publicToken,
+                ]);
+
+                return response('', 404);
+            }
+
+            Log::info('ShootingSports webhook for unknown checkout; acknowledging', [
                 'event' => $event,
                 'reference' => $reference,
                 'public_token' => $publicToken,
             ]);
 
-            return response('', 404);
+            return response('', 204);
         }
 
         try {

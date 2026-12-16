@@ -8,6 +8,7 @@ use App\Enums\PaymentProvider;
 use App\Enums\PaymentStatus;
 use App\Enums\ShopOrderStatus;
 use App\Enums\ShopRunStatus;
+use App\Filament\Admin\Pages\SiteSettings;
 use App\Livewire\Portal\Dashboard;
 use App\Livewire\Portal\MyRegistrations;
 use App\Models\CardCheckout;
@@ -20,12 +21,16 @@ use App\Models\MembershipPayment;
 use App\Models\MembershipType;
 use App\Models\ShopOrder;
 use App\Models\ShopRun;
+use App\Models\User;
 use App\Services\Payments\CardPaymentSettler;
 use App\Services\Payments\SettleResult;
 use App\Services\Payments\ShootingSports\CardCheckoutRequest;
 use App\Services\Payments\ShootingSports\CardPaymentsUnavailable;
 use App\Services\Payments\ShootingSports\ShootingSportsGateway;
 use Carbon\CarbonImmutable;
+use Database\Seeders\RolesAndPermissionsSeeder;
+use Filament\Actions\Testing\TestAction;
+use Filament\Facades\Filament;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
@@ -134,11 +139,11 @@ it('signs createCheckout requests with SS field names and parses public_token ba
 
         // SS field names on the wire (not PPRC's PHP names).
         expect($decoded)->toMatchArray([
-            'partner_reference' => 'PPRC-TEST-1',
+            'reference' => 'PPRC-TEST-1',
             'purpose' => 'membership',
-            'amount' => 95000,
+            'amount_cents' => 95000,
             'currency' => 'ZAR',
-            'customer_email' => 'member@example.test',
+            'email' => 'member@example.test',
             'customer_name' => 'Paul Charsley',
             'payee_organisation_slug' => 'pprc',
         ]);
@@ -200,32 +205,82 @@ it('returns null from fetchCheckout when SS has no record of the reference', fun
         'shootingsports.test/api/partner/v1/checkouts/*' => Http::response(['error' => 'not_found'], 404),
     ]);
 
-    expect(app(ShootingSportsGateway::class)->fetchCheckout('ssp_unknown', 'PPRC-UNKNOWN'))->toBeNull();
+    expect(app(ShootingSportsGateway::class)->fetchCheckout('PPRC-UNKNOWN'))->toBeNull();
 });
 
-it('includes the partner_reference query string when fetching a checkout', function () {
+it('fetches a checkout by partner reference in the path with no query string', function () {
     cfgShootingSports();
 
     Http::fake([
         'shootingsports.test/api/partner/v1/checkouts/*' => Http::response([
-            'public_token' => 'ssp_tok_abc',
-            'partner_reference' => 'PPRC-FETCH-1',
+            'reference' => 'PPRC-FETCH-1',
             'paystack_reference' => null,
             'status' => 'pending',
-            'amount' => 1000,
+            'amount_cents' => 1000,
             'currency' => 'ZAR',
             'paid_at' => null,
+            'expires_at' => now()->addDay()->toIso8601String(),
             'channel' => null,
         ], 200),
     ]);
 
-    app(ShootingSportsGateway::class)->fetchCheckout('ssp_tok_abc', 'PPRC-FETCH-1');
+    $remote = app(ShootingSportsGateway::class)->fetchCheckout('PPRC-FETCH-1');
+
+    expect($remote->reference)->toBe('PPRC-FETCH-1');
+    expect($remote->amountCents)->toBe(1000);
+    expect($remote->expiresAt)->not->toBeNull();
 
     Http::assertSent(function ($request) {
-        return str_contains($request->url(), '/api/partner/v1/checkouts/ssp_tok_abc')
-            && str_contains($request->url(), 'reference=PPRC-FETCH-1');
+        $url = $request->url();
+
+        return str_ends_with($url, '/api/partner/v1/checkouts/PPRC-FETCH-1')
+            && ! str_contains($url, '?');
     });
 });
+
+it('surfaces already_paid as CardPaymentsUnavailable when SS returns 409', function () {
+    cfgShootingSports();
+
+    Http::fake([
+        'shootingsports.test/api/partner/v1/checkouts' => Http::response([
+            'error' => 'already_paid',
+        ], 409),
+    ]);
+
+    app(ShootingSportsGateway::class)->createCheckout(
+        new CardCheckoutRequest(
+            reference: 'PPRC-409-PAID',
+            purpose: 'membership',
+            amountCents: 95000,
+            email: 'member@example.test',
+            customerName: 'Test Member',
+            description: 'PPRC membership',
+            returnUrl: 'https://pprc.test/x',
+        ),
+    );
+})->throws(CardPaymentsUnavailable::class, 'already paid');
+
+it('surfaces reference_conflict as CardPaymentsUnavailable when SS returns 409', function () {
+    cfgShootingSports();
+
+    Http::fake([
+        'shootingsports.test/api/partner/v1/checkouts' => Http::response([
+            'error' => 'reference_conflict',
+        ], 409),
+    ]);
+
+    app(ShootingSportsGateway::class)->createCheckout(
+        new CardCheckoutRequest(
+            reference: 'PPRC-409-CONFLICT',
+            purpose: 'membership',
+            amountCents: 95000,
+            email: 'member@example.test',
+            customerName: 'Test Member',
+            description: 'PPRC membership',
+            returnUrl: 'https://pprc.test/x',
+        ),
+    );
+})->throws(CardPaymentsUnavailable::class, 'different checkout already exists');
 
 // ---------------------------------------------------------------------------
 // Pay-by-card buttons start a checkout (or hide when not configured)
@@ -397,7 +452,7 @@ it('rejects a webhook with a stale timestamp', function () {
     )->assertUnauthorized();
 });
 
-it('rejects a webhook for an unknown reference (SS stops retrying)', function () {
+it('404s a .paid webhook for an unknown reference so the anomaly surfaces (SS still stops retrying)', function () {
     cfgShootingSports();
 
     $payload = signedWebhookPayload([
@@ -414,6 +469,39 @@ it('rejects a webhook for an unknown reference (SS stops retrying)', function ()
         server: collect($payload['headers'])->mapWithKeys(fn ($v, $k) => ['HTTP_'.str_replace('-', '_', strtoupper($k)) => $v])->all(),
         content: $payload['body'],
     )->assertNotFound();
+});
+
+it('204s a .failed webhook for an unknown reference (common when the pending row was already discarded locally)', function () {
+    cfgShootingSports();
+
+    $payload = signedWebhookPayload([
+        'event' => 'partner_checkout.failed',
+        'reference' => 'PPRC-GONE',
+        'reason' => 'declined_by_issuer',
+    ], 'pprc-webhook-secret');
+
+    $this->call(
+        'POST',
+        '/webhooks/shootingsports',
+        server: collect($payload['headers'])->mapWithKeys(fn ($v, $k) => ['HTTP_'.str_replace('-', '_', strtoupper($k)) => $v])->all(),
+        content: $payload['body'],
+    )->assertNoContent();
+});
+
+it('204s a .expired webhook for an unknown reference', function () {
+    cfgShootingSports();
+
+    $payload = signedWebhookPayload([
+        'event' => 'partner_checkout.expired',
+        'reference' => 'PPRC-GONE-2',
+    ], 'pprc-webhook-secret');
+
+    $this->call(
+        'POST',
+        '/webhooks/shootingsports',
+        server: collect($payload['headers'])->mapWithKeys(fn ($v, $k) => ['HTTP_'.str_replace('-', '_', strtoupper($k)) => $v])->all(),
+        content: $payload['body'],
+    )->assertNoContent();
 });
 
 it('settles a membership payment via the webhook and is idempotent on replay', function () {
@@ -782,11 +870,10 @@ it('settles instantly on the return page when Shooting Sports already marked pai
 
     Http::fake([
         'shootingsports.test/api/partner/v1/checkouts/*' => Http::response([
-            'public_token' => 'ssp_tok_ret',
-            'partner_reference' => $payment->reference,
+            'reference' => $payment->reference,
             'paystack_reference' => 'ssp_return_1',
             'status' => 'paid',
-            'amount' => 95000,
+            'amount_cents' => 95000,
             'currency' => 'ZAR',
             'paid_at' => now()->toIso8601String(),
             'channel' => 'card',
@@ -822,13 +909,13 @@ it('shows the still-confirming state when Shooting Sports is still pending', fun
 
     Http::fake([
         'shootingsports.test/api/partner/v1/checkouts/*' => Http::response([
-            'public_token' => 'ssp_tok_pending',
-            'partner_reference' => $payment->reference,
+            'reference' => $payment->reference,
             'paystack_reference' => null,
             'status' => 'pending',
-            'amount' => $payment->amount_cents,
+            'amount_cents' => $payment->amount_cents,
             'currency' => 'ZAR',
             'paid_at' => null,
+            'expires_at' => now()->addDay()->toIso8601String(),
             'channel' => null,
         ], 200),
     ]);
@@ -893,11 +980,10 @@ it('reconciles a stale pending card checkout that Shooting Sports has marked pai
 
     Http::fake([
         'shootingsports.test/api/partner/v1/checkouts/*' => Http::response([
-            'public_token' => 'ssp_tok_recon',
-            'partner_reference' => $payment->reference,
+            'reference' => $payment->reference,
             'paystack_reference' => 'ssp_recon_1',
             'status' => 'paid',
-            'amount' => 95000,
+            'amount_cents' => 95000,
             'currency' => 'ZAR',
             'paid_at' => now()->toIso8601String(),
             'channel' => 'card',
@@ -1131,6 +1217,39 @@ it('webhook end-to-end: PURPOSE_TEST row settles with no payable side-effects an
     $send()->assertNoContent();
     $checkout->refresh();
     expect($checkout->settled_at->toIso8601String())->toBe($settledAt->toIso8601String());
+});
+
+it('admin R10 test button sends purpose=membership to SS but stores a local test row', function () {
+    $this->seed(RolesAndPermissionsSeeder::class);
+    cfgShootingSports();
+
+    Http::fake([
+        'shootingsports.test/api/partner/v1/checkouts' => Http::response([
+            'public_token' => 'ssp_tok_admin_test',
+            'status' => 'pending',
+            'pay_url' => 'https://shootingsports.test/pay/ssp_tok_admin_test',
+            'expires_at' => now()->addDay()->toIso8601String(),
+        ], 201),
+    ]);
+
+    Filament::setCurrentPanel(Filament::getPanel('admin'));
+
+    $developer = User::factory()->create(['email_verified_at' => now()]);
+    $developer->assignRole('developer');
+
+    Livewire::actingAs($developer)
+        ->test(SiteSettings::class)
+        ->callAction(TestAction::make('testCardPayment')->schemaComponent('form-actions', schema: 'content'))
+        ->assertNotified('Pay link ready — open it in a new tab');
+
+    Http::assertSent(fn ($request) => json_decode($request->body(), true)['purpose'] === 'membership'
+        && json_decode($request->body(), true)['amount_cents'] === 1000);
+
+    $row = CardCheckout::query()->where('public_token', 'ssp_tok_admin_test')->firstOrFail();
+    expect($row->purpose)->toBe(CardCheckout::PURPOSE_TEST);
+    expect($row->amount_cents)->toBe(1000);
+    expect($row->payable_id)->toBeNull();
+    expect($row->created_by_user_id)->toBe($developer->id);
 });
 
 it('card return page renders "Payment received" for a settled test checkout', function () {

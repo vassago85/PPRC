@@ -55,21 +55,32 @@ class ShootingSportsGateway
 
         $body = $response->json();
         $error = (string) ($body['error'] ?? 'unknown');
+        $status = $response->status();
 
-        match ($error) {
-            'payee_not_ready' => throw CardPaymentsUnavailable::payeeNotReady(),
-            'already_paid' => throw CardPaymentsUnavailable::alreadyPaid($request->reference),
-            'reference_conflict' => throw CardPaymentsUnavailable::referenceConflict($request->reference),
-            default => null,
-        };
+        // Shooting Sports splits soft-refusals by HTTP status:
+        //   409 — reference-space conflicts the partner site has to resolve
+        //         (already_paid, reference_conflict).
+        //   422 — the payee (sub-org) isn't accepting money yet.
+        // Anything else is a transport-class fault for our purposes.
+        if ($status === 409 && $error === 'already_paid') {
+            throw CardPaymentsUnavailable::alreadyPaid($request->reference);
+        }
+
+        if ($status === 409 && $error === 'reference_conflict') {
+            throw CardPaymentsUnavailable::referenceConflict($request->reference);
+        }
+
+        if ($status === 422 && $error === 'payee_not_ready') {
+            throw CardPaymentsUnavailable::payeeNotReady();
+        }
 
         Log::warning('ShootingSports createCheckout failed', [
-            'status' => $response->status(),
+            'status' => $status,
             'body' => $body,
             'reference' => $request->reference,
         ]);
 
-        throw CardPaymentsUnavailable::transport("Shooting Sports returned {$response->status()}");
+        throw CardPaymentsUnavailable::transport("Shooting Sports returned {$status}");
     }
 
     /**
@@ -78,19 +89,19 @@ class ShootingSportsGateway
      * still sees "Payment received". The reconcile command uses it as a
      * safety net for the same reason.
      *
-     * SS uses its own `public_token` as the authoritative path segment and
-     * only accepts PPRC's `partner_reference` as a query-string cross-check,
-     * so both must be supplied.
+     * Shooting Sports keys the GET on PPRC's partner reference — not on
+     * their own public_token — so the path is just /api/partner/v1/checkouts/
+     * {reference}. No query string. (The earlier contract used public_token
+     * in the path with ?reference=…; that returned 404 for everyone.)
      *
      * @throws CardPaymentsUnavailable on transport failure. A 404 (checkout
      *                                 not found) returns null instead.
      */
-    public function fetchCheckout(string $publicToken, string $reference): ?CardCheckoutStatus
+    public function fetchCheckout(string $reference): ?CardCheckoutStatus
     {
         $this->assertConfigured();
 
-        $path = '/api/partner/v1/checkouts/'.rawurlencode($publicToken)
-            .'?reference='.rawurlencode($reference);
+        $path = '/api/partner/v1/checkouts/'.rawurlencode($reference);
 
         $response = $this->call('GET', $path, []);
 
@@ -106,7 +117,6 @@ class ShootingSportsGateway
             Log::warning('ShootingSports fetchCheckout failed', [
                 'status' => $response->status(),
                 'body' => $response->json(),
-                'public_token' => $publicToken,
                 'reference' => $reference,
             ]);
             throw CardPaymentsUnavailable::transport("Shooting Sports returned {$response->status()}");
